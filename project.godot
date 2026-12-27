@@ -1,0 +1,36 @@
+; Engine configuration file.
+; Pocket Posse 2D — look proof: painterly 2D monster-catcher scene in Godot.
+
+config_version=5
+
+[application]
+
+config/name="Pocket Posse 2D"
+config/description="Pocket Posse Stage 1 - Home Valley: town, Route 1, wild battles."
+run/main_scene="res://game/title.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+config/icon="res://icon.svg"
+boot_splash/bg_color=Color(0.55, 0.3, 0.16, 1)
+
+[autoload]
+
+GS="*res://game/game_state.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/size/resizable=true
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[input_devices]
+
+pointing/emulate_mouse_from_touch=false
+pointing/emulate_touch_from_mouse=false
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.85, 0.58, 0.32, 1)
