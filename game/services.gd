@@ -8,6 +8,7 @@ extends RefCounted
 ## travel/preserve_check) that the UI calls and the QA script drives.
 
 static var _layer: CanvasLayer = null
+static var _dlg_open := false
 
 # ------------------------------------------------------------- UI core
 static func _scene_root(gs) -> Node:
@@ -15,10 +16,22 @@ static func _scene_root(gs) -> Node:
 	if tree and tree.current_scene: return tree.current_scene
 	return gs
 
+static func _world_busy(gs, busy: bool) -> void:
+	# Service overlays must freeze the world: without this the player
+	# could walk and trigger encounters behind an open shop or dialogue
+	# (review item 20). The world registers itself in the "world" group.
+	var tree = gs.get_tree()
+	if tree:
+		var w = tree.get_first_node_in_group("world")
+		if w and w.has_method("set_service_open"):
+			w.set_service_open(busy)
+
 static func close_ui(gs) -> void:
 	if _layer and is_instance_valid(_layer):
 		_layer.queue_free()
 	_layer = null
+	_dlg_open = false
+	_world_busy(gs, false)
 	if gs.get_viewport(): gs.get_viewport().gui_release_focus()
 
 static func _panel(gs) -> PanelContainer:
@@ -35,6 +48,7 @@ static func _panel(gs) -> PanelContainer:
 	panel.set_anchors_preset(Control.PRESET_CENTER)
 	panel.offset_left = -360; panel.offset_right = 360; panel.offset_top = -280; panel.offset_bottom = 280
 	_layer.add_child(panel)
+	_world_busy(gs, true)
 	return panel
 
 static func _label(text: String, size: int = 20) -> Label:
@@ -62,16 +76,24 @@ static func show_menu(gs, title: String, subtitle: String, buttons: Array) -> vo
 
 static func show_dialogue(gs, who: String, lines: Array, choices: Array = [], on_done: Callable = Callable()) -> void:
 	var panel := _panel(gs)
+	_dlg_open = true
 	var vb := VBoxContainer.new(); panel.add_child(vb)
 	if who != "": vb.add_child(_label(who, 16))
 	var body := _label("", 20)
 	body.custom_minimum_size = Vector2(660, 150)
 	vb.add_child(body)
 	var queue: Array = lines.duplicate()
+	# Choice buttons are built exactly once. The old code cleared the
+	# captured `choices` array by reassignment inside the lambda, which
+	# does not reliably mutate the captured variable — extra Continue
+	# presses could rebuild (duplicate) the choice buttons (item 33).
+	var state := {"choices_shown": false}
 	var step := func():
 		if not queue.is_empty():
 			body.text = str(queue.pop_front())
 		elif choices.size() > 0:
+			if state["choices_shown"]: return
+			state["choices_shown"] = true
 			for c in choices:
 				var btn := Button.new()
 				btn.text = c["text"]
@@ -82,7 +104,6 @@ static func show_dialogue(gs, who: String, lines: Array, choices: Array = [], on
 					show_dialogue(gs, res.get("who",""), res.get("lines",[]), [], on_done))
 				vb.add_child(btn)
 				btn.call_deferred("grab_focus")
-			choices = []
 		else:
 			close_ui(gs)
 			if on_done.is_valid(): on_done.call()
@@ -282,6 +303,46 @@ static func open_trade(gs) -> void:
 	buttons.append({"text":"Leave the counter","cb": func(): close_ui(gs)})
 	show_menu(gs, "Telegraph Office — Pearl Sandoval", "The wire is this world's link cable. Pearl knows everything said on it and repeats none of it.", buttons)
 
+# ------------------------------------------------------------- ranch box
+# Critters sent to the Critter Ranch when the posse is full must be
+# retrievable (review item 12 — before this, the box was write-only
+# except as trade stock). Amos & Ruth run this counter at the ranch.
+static func ranch_deposit(gs, idx: int) -> Dictionary:
+	if idx < 0 or idx >= gs.party.size(): return {"ok": false, "msg": "No such critter."}
+	if gs.party.size() <= 1: return {"ok": false, "msg": "Your last critter walks with you. The road is not safe empty-handed."}
+	var m: Dictionary = gs.party[idx]
+	if bool(m.get("guest", false)) or bool(m.get("night_guest", false)):
+		return {"ok": false, "msg": "%s is a guest, not a boarder. It cannot be boxed at the ranch." % GameData.SPECIES[m["species"]]["name"]}
+	gs.party.remove_at(idx)
+	gs.box.append(m)
+	gs.ranch_count = gs.box.size()
+	gs.save_game()
+	return {"ok": true, "msg": "%s settles into the pens. Ruth writes the name in the field book." % GameData.SPECIES[m["species"]]["name"]}
+
+static func ranch_withdraw(gs, idx: int) -> Dictionary:
+	if idx < 0 or idx >= gs.box.size(): return {"ok": false, "msg": "No such critter at the ranch."}
+	if gs.party.size() >= 6: return {"ok": false, "msg": "Your posse is full at six. Leave one here first."}
+	var m: Dictionary = gs.box[idx]
+	gs.box.remove_at(idx)
+	gs.party.append(m)
+	gs.ranch_count = gs.box.size()
+	gs.save_game()
+	return {"ok": true, "msg": "%s comes out of the pen and falls in beside you." % GameData.SPECIES[m["species"]]["name"]}
+
+static func open_ranch_box(gs) -> void:
+	var buttons: Array = []
+	for i in gs.party.size():
+		var m: Dictionary = gs.party[i]
+		if bool(m.get("guest", false)) or bool(m.get("night_guest", false)): continue
+		buttons.append({"text": "Leave %s Lv%d at the ranch" % [GameData.SPECIES[m["species"]]["name"], int(m["level"])],
+			"cb": func(idx: int = i): var r = ranch_deposit(gs, idx); show_dialogue(gs, "Critter Ranch", [r["msg"]], [], func(): open_ranch_box(gs))})
+	for i in gs.box.size():
+		var m: Dictionary = gs.box[i]
+		buttons.append({"text": "Take %s Lv%d back out" % [GameData.SPECIES[m["species"]]["name"], int(m["level"])],
+			"cb": func(idx: int = i): var r = ranch_withdraw(gs, idx); show_dialogue(gs, "Critter Ranch", [r["msg"]], [], func(): open_ranch_box(gs))})
+	buttons.append({"text": "Back to the road", "cb": func(): close_ui(gs)})
+	show_menu(gs, "Critter Ranch — the pens", "Posse: %d of 6. Boarding here: %d. Amos keeps the pens by habitat; Ruth keeps the book." % [gs.party.size(), gs.box.size()], buttons)
+
 # -------------------------------------------------------------- railroad
 # Station data is W1's Encounters.STATIONS (id/area/tile pos/name);
 # GameData.STATIONS is only a fallback if that file is absent.
@@ -298,9 +359,22 @@ static func stations_list() -> Array:
 static func station_reached(gs, station_id: String) -> void:
 	gs.set_flag("station_" + station_id)
 
+static func current_town_area(gs) -> String:
+	# The player opens the railroad from INSIDE a depot interior, whose
+	# area id (int_tp_depot, ...) matches no station — the old code
+	# compared it directly and no station ever unlocked (review item
+	# 10). An interior's exit trigger names its town; resolve through it.
+	var here: String = gs.area
+	var specs: Dictionary = Areas.all()
+	if specs.has(here) and bool(specs[here].get("interior", false)):
+		var trigs: Array = specs[here].get("triggers", [])
+		if not trigs.is_empty(): return String(trigs[0]["to"])
+	return here
+
 static func mark_current_station(gs) -> void:
+	var here := current_town_area(gs)
 	for s in stations_list():
-		if s["area"] == gs.area: station_reached(gs, s["id"])
+		if s["area"] == here: station_reached(gs, s["id"])
 
 static func travel(gs, station_id: String) -> Dictionary:
 	var st: Dictionary = {}
@@ -319,9 +393,10 @@ static func travel(gs, station_id: String) -> Dictionary:
 
 static func open_railroad(gs) -> void:
 	mark_current_station(gs)
+	var here := current_town_area(gs)
 	var buttons: Array = []
 	for s in stations_list():
-		if s["area"] == gs.area: continue
+		if s["area"] == here: continue
 		if not bool(gs.flag("station_" + String(s["id"]), false)): continue
 		buttons.append({"text":"Ride to %s" % s["name"],
 			"cb": func(id := String(s["id"])): var r = travel(gs, id); if not r["ok"]: show_dialogue(gs, "Depot", [r["msg"]])})
@@ -356,8 +431,9 @@ static func preserve_note_catch(gs) -> void:
 
 # ------------------------------------------------------------------ time
 static func advance_time(gs, mins: int) -> void:
-	var was_active: bool = bool(gs.flag("coyote_night_active", false))
-	gs.time_min += mins
-	var minute := int(gs.time_min % 1440)
-	if was_active and minute >= 300 and minute < 1140:
-		Story.coyote_leave_at_dawn(gs)
+	# Delegates to GS.advance_minutes, which wraps the clock AND
+	# advances the day (and handles the Coyote's dawn departure).
+	gs.advance_minutes(mins)
+
+static func dlg_active() -> bool:
+	return _dlg_open and _layer != null and is_instance_valid(_layer)

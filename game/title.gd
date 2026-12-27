@@ -1,6 +1,10 @@
 extends Node2D
 ## Pocket Posse — title screen. Boots here.
 
+var confirm_panel: PanelContainer
+var status_label: Label
+var new_game_btn: Button
+
 func _ready() -> void:
 	_add_inputs()
 	_build()
@@ -70,22 +74,71 @@ func _build() -> void:
 	vb.add_child(sub)
 	var spacer := Control.new(); spacer.custom_minimum_size = Vector2(1,240); vb.add_child(spacer)
 	var nb := Button.new(); nb.text = "New Game"; nb.add_theme_font_size_override("font_size",26)
-	nb.pressed.connect(start_new_game); vb.add_child(nb)
+	nb.pressed.connect(_on_new_game_pressed); vb.add_child(nb)
+	new_game_btn = nb
 	nb.call_deferred("grab_focus") # keyboard-only play: arrows + Z/Enter
 	if GS.has_save:
 		var cb := Button.new(); cb.text = "Continue"; cb.add_theme_font_size_override("font_size",26)
 		cb.pressed.connect(start_continue); vb.add_child(cb)
+	status_label = Label.new(); status_label.text = ""
+	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status_label.add_theme_font_size_override("font_size",18)
+	status_label.add_theme_color_override("font_color", Color(0.95,0.6,0.45))
+	vb.add_child(status_label)
 	var hint := Label.new(); hint.text = "WASD / arrows to walk - Z to talk - X for menu"
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_theme_color_override("font_color", Color(0.9,0.85,0.75))
 	vb.add_child(hint)
+	_build_confirm(layer)
+
+func _build_confirm(layer: CanvasLayer) -> void:
+	# New Game with an existing save asks first — one focused press used
+	# to erase the only save with no confirmation (review item 3).
+	confirm_panel = PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.98,0.94,0.85,0.98); sb.border_color = Color(0.35,0.22,0.1)
+	sb.set_border_width_all(3); sb.set_corner_radius_all(6)
+	sb.content_margin_left = 18; sb.content_margin_right = 18; sb.content_margin_top = 14; sb.content_margin_bottom = 14
+	confirm_panel.add_theme_stylebox_override("panel", sb)
+	confirm_panel.set_anchors_preset(Control.PRESET_CENTER)
+	confirm_panel.offset_left = -300; confirm_panel.offset_right = 300
+	confirm_panel.offset_top = -110; confirm_panel.offset_bottom = 110
+	var vb := VBoxContainer.new(); confirm_panel.add_child(vb)
+	var q := Label.new()
+	q.text = "A saved journey is in the field book.\nStart a new game and erase it?"
+	q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	q.add_theme_font_size_override("font_size",22)
+	q.add_theme_color_override("font_color", Color(0.2,0.12,0.05))
+	vb.add_child(q)
+	var erase := Button.new(); erase.text = "Erase it and start new"
+	erase.add_theme_font_size_override("font_size",22)
+	erase.pressed.connect(start_new_game); vb.add_child(erase)
+	var cancel := Button.new(); cancel.text = "Keep my save (Cancel)"
+	cancel.add_theme_font_size_override("font_size",22)
+	cancel.pressed.connect(_cancel_new_game); vb.add_child(cancel)
+	confirm_panel.visible = false
+	layer.add_child(confirm_panel)
+	confirm_panel.set_meta("cancel_btn", cancel)
+
+func _on_new_game_pressed() -> void:
+	if GS.has_save and FileAccess.file_exists("user://save.json"):
+		confirm_panel.visible = true
+		# Focus starts on Cancel: the destructive choice is never the default.
+		(confirm_panel.get_meta("cancel_btn") as Button).call_deferred("grab_focus")
+	else:
+		start_new_game()
+
+func _cancel_new_game() -> void:
+	confirm_panel.visible = false
+	if new_game_btn: new_game_btn.call_deferred("grab_focus")
 
 func start_new_game() -> void:
 	GS.party.clear(); GS.orbs = 0; GS.starter_choice = ""; GS.ranch_count = 0
 	# Full-game fields (coordinator integration fix): a New Game must not
 	# inherit money/badges/flags/box/clock from a previous run.
 	GS.money = 0; GS.badges.clear(); GS.flags.clear(); GS.box.clear()
-	GS.time_min = 600; GS.weather = ""; GS.items = {"tonic": 0, "saguaro_bloom": 0}
+	GS.time_min = 600; GS.day = 0; GS.tapped_tiles.clear(); GS.battle_context = ""
+	GS.weather = ""; GS.items = {"tonic": 0, "saguaro_bloom": 0}
 	GS.battle_kind = "wild"; GS.battle_trainer = {}; GS.pending_story = ""
 	# Spawn one tile south of the old spot: (20,40) put the feet exactly on
 	# the Field Station's south wall edge, where the old collision probe
@@ -98,7 +151,13 @@ func start_new_game() -> void:
 
 func start_continue() -> void:
 	if GS.load_game():
+		if GS.last_load_error != "" and status_label:
+			# Backup was restored: say so, briefly, before walking on.
+			print("CONTINUE_NOTE ", GS.last_load_error)
 		get_tree().change_scene_to_file("res://game/world.tscn")
+	elif status_label:
+		# Never a silent dead button (review item 30).
+		status_label.text = GS.last_load_error if GS.last_load_error != "" else "The save file could not be read."
 
 func run_qa_title() -> void:
 	await get_tree().create_timer(0.8).timeout

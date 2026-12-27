@@ -18,8 +18,11 @@ var foe_dust := 0
 var foe_poison_turns := 0
 var my_dust := 0
 var my_poison_turns := 0
-var foe_sleep := 0
-var my_sleep := 0
+var foe_sleep := 0 # Drowse turns REMAINING for the foe (rolled 1-3 at application)
+var my_sleep := 0 # Drowse turns REMAINING for my active critter
+var foe_flinch := false # a landed flinch consumes the side's next action (item 26)
+var my_flinch := false
+var orbs_thrown := 0 # for first-orb method modifiers (casting/tapping)
 var result := "" # win, caught, fled, lost
 # S1: trainer-team state + stat stages (atk/def/spd/eva, from move riders)
 var enemy_team: Array = []
@@ -29,6 +32,9 @@ var foe_stages := {"atk":0,"def":0,"spd":0,"eva":0}
 var _foe_faint_busy := false
 
 func mine() -> Dictionary: return GS.party[active_idx]
+
+func _wet_context() -> bool:
+	return GS.weather == "storm" or GS.battle_context in ["water", "casting"]
 
 func is_trainer_battle() -> bool: return GS.battle_kind != "wild"
 
@@ -43,6 +49,14 @@ func _ready() -> void:
 	foe = GS.battle_enemy.duplicate(true)
 	active_idx = GS.first_alive_index()
 	foe_dust = int(foe.get("dust_turns",0)); my_dust = int(mine().get("dust_turns",0))
+	# Status counters are PER MEMBER (review item 28): load the active
+	# critters' own counters, never a battle-wide shared count.
+	foe_poison_turns = int(foe.get("poison_turns",0)); my_poison_turns = int(mine().get("poison_turns",0))
+	foe_sleep = int(foe.get("sleep_turns",0)); my_sleep = int(mine().get("sleep_turns",0))
+	if _wet_context():
+		# Dustblind clears instantly in rain or near open water (item 27).
+		foe_dust = 0; my_dust = 0
+		foe["dust_turns"] = 0; mine()["dust_turns"] = 0
 	_build_scene()
 	if is_trainer_battle():
 		var tname: String = GS.battle_trainer.get("name","A trainer")
@@ -168,14 +182,36 @@ func show_party_switch() -> void:
 
 func _switch_to(i:int) -> void:
 	if busy: return
+	busy = true; clear_menu()
+	# Counters live in the member dicts and are written back on every
+	# change, so the outgoing critter keeps its own dust/poison/sleep
+	# counts and the incoming one brings ITS counts, not the last
+	# critter's (review items 27/28). The old code also never set busy
+	# or cleared the menu here, allowing overlapping turns.
+	_store_my_counters()
 	active_idx = i
-	my_dust = int(mine().get("dust_turns",0))
+	_load_my_counters()
 	remove_child(my_sprite)
 	my_sprite = GS.make_baked_sprite(mine()["species"], 300.0)
 	my_sprite.position = Vector2(330,560); my_sprite.play("up_idle"); add_child(my_sprite)
 	_refresh_info()
 	show_msg("Go, %s!" % GameData.SPECIES[mine()["species"]]["name"])
-	enemy_turn_only()
+	await enemy_turn_only() # ends by re-showing the main menu when not over
+	busy = false
+
+func _store_my_counters() -> void:
+	if GS.party.is_empty(): return
+	var m := mine()
+	m["dust_turns"] = my_dust
+	m["poison_turns"] = my_poison_turns
+	m["sleep_turns"] = my_sleep
+
+func _load_my_counters() -> void:
+	var m := mine()
+	my_dust = int(m.get("dust_turns",0))
+	my_poison_turns = int(m.get("poison_turns",0))
+	my_sleep = int(m.get("sleep_turns",0))
+	my_flinch = false
 
 func move_priority(mv: String) -> int:
 	var d: Dictionary = GameData.MOVES[mv]
@@ -192,13 +228,19 @@ func _choose_move(mv:String) -> void:
 	var my_pri := move_priority(mv)
 	var foe_pri := move_priority(foe_mv)
 	var mine_first := my_pri > foe_pri or (my_pri == foe_pri and my_spd >= foe_spd)
+	# A critter sent in mid-turn as a replacement does NOT act this
+	# turn: the move was chosen for the critter that fainted. (The old
+	# code let the fresh replacement immediately fire the fainted
+	# critter's move, on both sides.)
+	var my_idx_before := active_idx
+	var foe_idx_before := enemy_idx
 	if mine_first:
 		await do_move(mine(), foe, mv, true)
-		if not over and int(foe["hp"]) > 0:
+		if not over and enemy_idx == foe_idx_before and int(foe["hp"]) > 0:
 			await do_move(foe, mine(), foe_mv, false)
 	else:
 		await do_move(foe, mine(), foe_mv, false)
-		if not over and int(mine()["hp"]) > 0:
+		if not over and active_idx == my_idx_before and int(mine()["hp"]) > 0:
 			await do_move(mine(), foe, mv, true)
 	await end_of_turn()
 	busy = false
@@ -216,21 +258,44 @@ func do_move(att:Dictionary, def:Dictionary, mv:String, att_is_mine:bool) -> voi
 	var d: Dictionary = GameData.MOVES[mv]
 	var aname: String = GameData.SPECIES[att["species"]]["name"]
 	var dname: String = GameData.SPECIES[def["species"]]["name"]
+	# flinch: a landed flinch consumes this action entirely (item 26 —
+	# it used to print a line and do nothing).
+	if att_is_mine and my_flinch:
+		my_flinch = false
+		show_msg("%s flinched and couldn't move!" % aname); await wait(0.7); return
+	if not att_is_mine and foe_flinch:
+		foe_flinch = false
+		show_msg("%s flinched and couldn't move!" % aname); await wait(0.7); return
 	# status blocks
 	if att["status"] == "Drowse":
-		var counter_key := "sleep_counter"
-		if att_is_mine:
-			my_sleep += 1
-			if my_sleep <= 3 and rng.randf() < 0.75:
-				show_msg("%s is fast asleep." % aname); await wait(0.7); return
-			att["status"] = ""; my_sleep = 0
-		else:
-			foe_sleep += 1
-			if foe_sleep <= 3 and rng.randf() < 0.75:
-				show_msg("%s is fast asleep." % aname); await wait(0.7); return
-			att["status"] = ""; foe_sleep = 0
+		# Drowse costs exactly the rolled 1-3 turns (item 24): the
+		# counter was rolled at application; each attempt serves one
+		# turn, and the critter wakes when the counter runs out. The old
+		# per-attempt 75% roll could wake it with ZERO turns lost.
+		var remaining := my_sleep if att_is_mine else foe_sleep
+		if remaining > 0:
+			remaining -= 1
+			if att_is_mine: my_sleep = remaining; mine()["sleep_turns"] = remaining
+			else: foe_sleep = remaining; foe["sleep_turns"] = remaining
+			show_msg("%s is fast asleep." % aname); await wait(0.7)
+			if remaining == 0:
+				att["status"] = ""
+				show_msg("%s woke up!" % aname); await wait(0.4)
+			return
+		att["status"] = "" # counter spent but status lingered: wake now
 	if att["status"] == "Spooked" and rng.randf() < 0.3:
 		show_msg("%s is spooked and flinched!" % aname); await wait(0.7); return
+	# stat-raise riders (Temper, Updraft, Second Self) target the USER:
+	# a self-buff never rolls accuracy (review item 25).
+	if d.has("raise"):
+		show_msg("%s used %s!" % [aname, mv])
+		await wait(0.55)
+		var stages: Dictionary = my_stages if att_is_mine else foe_stages
+		for k in d["raise"]:
+			stages[k] = clampi(int(stages[k]) + int(d["raise"][k]), -4, 4)
+		show_msg("%s sharpened itself. (%s)" % [aname, mv])
+		await wait(0.6)
+		return
 	# accuracy (Dustblind x2/3; defender evasion stage from Updraft/Second Self)
 	var acc := float(d.get("acc",100))
 	var dust := my_dust if att_is_mine else foe_dust
@@ -241,14 +306,6 @@ func do_move(att:Dictionary, def:Dictionary, mv:String, att_is_mine:bool) -> voi
 	await wait(0.55)
 	if rng.randf()*100.0 > acc:
 		show_msg("But it missed!"); await wait(0.6); return
-	# stat-raise riders (Temper, Updraft, Second Self): self-target, no damage
-	if d.has("raise"):
-		var stages: Dictionary = my_stages if att_is_mine else foe_stages
-		for k in d["raise"]:
-			stages[k] = clampi(int(stages[k]) + int(d["raise"][k]), -4, 4)
-		show_msg("%s sharpened itself. (%s)" % [aname, mv])
-		await wait(0.6)
-		return
 	var power := int(d.get("scavenge_power", int(d["p"])))
 	var total_dealt := 0
 	if power > 0:
@@ -283,6 +340,7 @@ func do_move(att:Dictionary, def:Dictionary, mv:String, att_is_mine:bool) -> voi
 			await wait(0.7)
 		if def["status"] == "Drowse" and int(def["hp"]) > 0:
 			def["status"] = ""
+			def["sleep_turns"] = 0
 			if att_is_mine: foe_sleep = 0
 			else: my_sleep = 0
 			show_msg("%s woke up!" % dname); await wait(0.5)
@@ -312,9 +370,12 @@ func do_move(att:Dictionary, def:Dictionary, mv:String, att_is_mine:bool) -> voi
 	if eff != "" and ch > 0 and int(def["hp"]) > 0 and rng.randf()*100.0 < ch:
 		apply_status(def, eff, not att_is_mine)
 	if int(d.get("flinch",0)) > 0 and int(def["hp"]) > 0 and rng.randf()*100.0 < int(d["flinch"]):
-		# flinch modelled as Spooked-lite: skip via flag on defender next action handled by Spooked only; keep simple message
+		# A real flinch now: the defender's next action is consumed
+		# (checked at the top of do_move). It used to be a text-only
+		# no-op (review item 26).
+		if att_is_mine: foe_flinch = true
+		else: my_flinch = true
 		show_msg("%s flinched!" % dname); await wait(0.4)
-		if att_is_mine: foe["status"] = foe["status"] # no-op, flinch consumed narratively
 	await handle_faints()
 
 func apply_status(def:Dictionary, eff:String, def_is_foe:bool) -> void:
@@ -327,15 +388,28 @@ func apply_status(def:Dictionary, eff:String, def_is_foe:bool) -> void:
 		show_msg("It doesn't affect %s..." % GameData.SPECIES[def["species"]]["name"])
 		return
 	if eff == "Dustblind":
+		if _wet_context():
+			# Clears instantly in rain or near open water (item 27).
+			show_msg("The dust washes straight out of %s's eyes." % GameData.SPECIES[def["species"]]["name"])
+			return
 		if def_is_foe: foe_dust = 3
 		else: my_dust = 3
+		def["dust_turns"] = 3 # the count lives on the member (item 27)
 		show_msg("%s got dust in its eyes!" % GameData.SPECIES[def["species"]]["name"])
 		return
 	if def["status"] != "": return
 	def["status"] = eff
-	if eff == "Poison": 
+	if eff == "Poison":
+		# A fresh poisoning starts THAT critter's ramp at zero (item 28).
 		if def_is_foe: foe_poison_turns = 0
 		else: my_poison_turns = 0
+		def["poison_turns"] = 0
+	if eff == "Drowse":
+		# Roll the spec's 1-3 lost turns once, at application (item 24).
+		var turns := rng.randi_range(1, 3)
+		if def_is_foe: foe_sleep = turns
+		else: my_sleep = turns
+		def["sleep_turns"] = turns
 	show_msg("%s was %s!" % [GameData.SPECIES[def["species"]]["name"], {"Burn":"burned","Poison":"poisoned","Drowse":"drowsed off","Spooked":"spooked"}[eff]])
 	await wait(0.5)
 
@@ -350,13 +424,16 @@ func end_of_turn() -> void:
 				frac = maxf(4.0, 8.0 - turns) # growing: divisor shrinks
 				if side: my_poison_turns += 1
 				else: foe_poison_turns += 1
+				m["poison_turns"] = my_poison_turns if side else foe_poison_turns
 			var dot := maxi(1, int(GameData.maxhp(m["species"], int(m["level"])) / int(frac)))
 			m["hp"] = maxi(0, int(m["hp"]) - dot)
 			_refresh_info()
 			show_msg("%s is hurt by its %s!" % [GameData.SPECIES[m["species"]]["name"], m["status"].to_lower()])
 			await wait(0.6)
-		if side and my_dust > 0: my_dust -= 1; if my_dust==0: mine()["dust_turns"]=0
-		if not side and foe_dust > 0: foe_dust -= 1
+		# Dust ticks down per member; the remaining count stays on the
+		# member dict so it survives switches (items 27/28).
+		if side and my_dust > 0: my_dust -= 1; mine()["dust_turns"] = my_dust
+		if not side and foe_dust > 0: foe_dust -= 1; foe["dust_turns"] = foe_dust
 	await handle_faints()
 
 func check_faints() -> void:
@@ -364,9 +441,38 @@ func check_faints() -> void:
 	# async handler without awaiting.
 	handle_faints()
 
+func _switch_in_next() -> void:
+	_store_my_counters()
+	active_idx = GS.first_alive_index()
+	my_stages = {"atk":0,"def":0,"spd":0,"eva":0}
+	_load_my_counters() # the replacement brings its OWN counters (item 28)
+	remove_child(my_sprite)
+	my_sprite = GS.make_baked_sprite(mine()["species"], 300.0)
+	my_sprite.position = Vector2(330,560); my_sprite.play("up_idle"); add_child(my_sprite)
+	_refresh_info()
+	show_msg("Go, %s!" % GameData.SPECIES[mine()["species"]]["name"])
+
 func handle_faints() -> void:
 	if over: return
-	if int(foe["hp"]) <= 0:
+	var foe_down := int(foe["hp"]) <= 0
+	var my_down := int(mine()["hp"]) <= 0
+	if foe_down and my_down:
+		# Double KO (e.g. recoil after the killing blow — review item
+		# 23). The old order declared a win off the foe's faint while
+		# my critter was also down. Rule: the side with reserves fights
+		# on; if the foe fell and I have reserves, the win stands; if
+		# my LAST critter fell too, it is a loss, not a win.
+		if GS.party_alive():
+			if _foe_faint_busy: return
+			_foe_faint_busy = true
+			await _handle_foe_faint()
+			_foe_faint_busy = false
+			if over: return # foe's last fell: win, with reserves standing
+			_switch_in_next() # foe sent a replacement; so do I
+		else:
+			lose_battle()
+		return
+	if foe_down:
 		if _foe_faint_busy: return
 		_foe_faint_busy = true
 		await _handle_foe_faint()
@@ -374,15 +480,7 @@ func handle_faints() -> void:
 		if over: return
 	if int(mine()["hp"]) <= 0:
 		if GS.party_alive():
-			active_idx = GS.first_alive_index()
-			my_dust = int(mine().get("dust_turns",0))
-			my_stages = {"atk":0,"def":0,"spd":0,"eva":0}
-			my_sleep = 0; my_poison_turns = 0
-			remove_child(my_sprite)
-			my_sprite = GS.make_baked_sprite(mine()["species"], 300.0)
-			my_sprite.position = Vector2(330,560); my_sprite.play("up_idle"); add_child(my_sprite)
-			_refresh_info()
-			show_msg("Go, %s!" % GameData.SPECIES[mine()["species"]]["name"])
+			_switch_in_next()
 		else:
 			lose_battle()
 
@@ -396,7 +494,7 @@ func _handle_foe_faint() -> void:
 		enemy_idx += 1
 		var nxt: Dictionary = enemy_team[enemy_idx]
 		foe = GS.new_member(nxt["species"], int(nxt["level"]))
-		foe_dust = 0; foe_poison_turns = 0; foe_sleep = 0
+		foe_dust = 0; foe_poison_turns = 0; foe_sleep = 0; foe_flinch = false
 		foe_stages = {"atk":0,"def":0,"spd":0,"eva":0}
 		remove_child(foe_sprite)
 		foe_sprite = GS.make_baked_sprite(foe["species"], 300.0)
@@ -424,7 +522,10 @@ func win_battle() -> void:
 			show_msg(line); await wait(0.7)
 		for line in Story.on_battle_won(GS):
 			show_msg(line); await wait(0.7)
-		if GS.pending_story != "":
+		# pending_story is armed only by the gang-6 beat and may be
+		# consumed only by the Silas (gang) win — never by an unrelated
+		# trainer/boss/rival win (review items 4/7).
+		if GS.pending_story != "" and GS.battle_kind == "gang":
 			var pid := GS.pending_story
 			GS.pending_story = ""
 			var beat: Dictionary = Story.begin(GS, pid)
@@ -443,6 +544,7 @@ func gain_xp() -> void:
 
 func gain_xp_core() -> void:
 	var m := mine()
+	var was_down := int(m["hp"]) <= 0
 	var gain := int(foe["level"]) * 9 + 12
 	m["xp"] = int(m["xp"]) + gain
 	show_msg("%s gained %d XP!" % [GameData.SPECIES[m["species"]]["name"], gain])
@@ -451,7 +553,10 @@ func gain_xp_core() -> void:
 		m["xp"] = int(m["xp"]) - GameData.xp_next(int(m["level"]))
 		var oldmax := GameData.maxhp(m["species"], int(m["level"]))
 		m["level"] = int(m["level"]) + 1
-		m["hp"] = int(m["hp"]) + (GameData.maxhp(m["species"], int(m["level"])) - oldmax)
+		# Level-up HP gain must not REVIVE a fainted critter (item 23):
+		# a critter down at 0 stays at 0 however much it levels.
+		if was_down: m["hp"] = 0
+		else: m["hp"] = int(m["hp"]) + (GameData.maxhp(m["species"], int(m["level"])) - oldmax)
 		show_msg("%s grew to level %d!" % [GameData.SPECIES[m["species"]]["name"], int(m["level"])])
 		await wait(0.8)
 		# move learning
@@ -465,9 +570,9 @@ func gain_xp_core() -> void:
 					m["moves"].append(e[1])
 					show_msg("%s learned %s, forgetting %s." % [GameData.SPECIES[m["species"]]["name"], e[1], old])
 				await wait(0.7)
-		# evolution check
+		# evolution check (never for a critter that is down — item 23)
 		var evo: Dictionary = GameData.SPECIES[m["species"]].get("evo", {})
-		if not evo.is_empty() and int(m["level"]) >= int(evo["lvl"]):
+		if not was_down and not evo.is_empty() and int(m["level"]) >= int(evo["lvl"]):
 			var oldname: String = GameData.SPECIES[m["species"]]["name"]
 			var oldmax2 := GameData.maxhp(m["species"], int(m["level"]))
 			m["species"] = evo["to"]
@@ -526,20 +631,10 @@ func try_snare() -> void:
 		show_msg("No Snare Orbs left!"); return
 	busy = true; clear_menu()
 	GS.orbs -= 1
+	orbs_thrown += 1
 	show_msg("You threw a Snare Orb...")
 	await wait(0.8)
-	var maxhp := float(GameData.maxhp(foe["species"], int(foe["level"])))
-	var frac := float(foe["hp"]) / maxhp
-	# Catch formula now honours SPECIES["catch"] (D1): the species' base
-	# rate scaled by missing HP, with the design's status bonuses
-	# (ENCOUNTERS.md: Drowse biggest, then Spooked, Dustblind, Burn/Poison).
-	var catch_rate := float(GameData.SPECIES[foe["species"]].get("catch", 45))
-	var chance := (catch_rate / 255.0) * (1.7 - 1.3 * frac)
-	if foe["status"] == "Drowse": chance += 0.35
-	elif foe["status"] == "Spooked": chance += 0.15
-	elif foe["status"] in ["Burn","Poison"]: chance += 0.08
-	if foe_dust > 0: chance += 0.05
-	chance = clampf(chance, 0.03, 0.95)
+	var chance := snare_chance(foe, foe_dust, GS.battle_context, orbs_thrown, GS.weather)
 	if GS.qa_mode: chance = 1.0 # deterministic catch for the scripted playthrough
 	if rng.randf() < chance:
 		over = true; result = "caught"
@@ -569,6 +664,30 @@ func try_snare() -> void:
 		busy = false
 		if not over: show_main_menu()
 
+static func snare_chance(foe: Dictionary, dust: int, context: String, orb_number: int, weather: String) -> float:
+	# ENCOUNTERS.md catch guidance, as numbers. The design's one hard
+	# rule: DROWSE IS THE BIGGEST BONUS IN THE SYSTEM, bigger than low
+	# health. So the health term is a bounded swing (at most +0.40 of
+	# scale, reached only at 0 HP and a 255 base rate) and Drowse adds
+	# a flat +0.45 on top — larger than the health swing at EVERY base
+	# rate (review item 29; the old formula's swing reached 1.3 at
+	# high rates and swamped the +0.35 Drowse bonus).
+	var catch_rate := float(GameData.SPECIES[foe["species"]].get("catch", 45))
+	var maxhp := float(GameData.maxhp(foe["species"], int(foe["level"])))
+	var frac := clampf(float(foe["hp"]) / maxf(1.0, maxhp), 0.0, 1.0)
+	var chance := (catch_rate / 255.0) * (0.50 + 0.40 * (1.0 - frac))
+	if foe["status"] == "Drowse": chance += 0.45
+	elif foe["status"] == "Spooked": chance += 0.18
+	elif foe["status"] in ["Burn","Poison"]: chance += 0.06
+	if dust > 0: chance += 0.08
+	# Method modifiers (ENCOUNTERS.md): a casting hook commits the
+	# critter (first orb, small bonus); a tapped critter is startled
+	# (first orb, small penalty); storm wind makes every throw harder.
+	if orb_number == 1 and context == "casting": chance += 0.05
+	if orb_number == 1 and context == "tap": chance -= 0.05
+	if weather == "storm": chance *= 0.85
+	return clampf(chance, 0.03, 0.95)
+
 func enemy_turn_only() -> void:
 	await do_move(foe, mine(), pick_enemy_move(), false)
 	await end_of_turn()
@@ -597,16 +716,20 @@ func try_run() -> void:
 		busy = false
 
 func exit_battle() -> void:
-	# persist dust counters; clear non-persistent statuses on my party
+	# persist the active critter's counters; clear non-persistent
+	# statuses on my party (Burn/Poison persist between battles)
+	_store_my_counters()
 	for m in GS.party:
 		if m["status"] in ["Drowse","Spooked"]: m["status"] = ""
 		m["dust_turns"] = 0
-	if GS.party.size() > 0: mine()["dust_turns"] = 0
+		m["sleep_turns"] = 0
 	GS.pending_battle_return = false
 	# Gang battle chains (stopped train, hotel): on a win, the next
 	# fight in the chain starts immediately; on completion the chain's
-	# closing beat plays as dialogue lines.
-	if result == "win" and GS.flags.has("battle_chain"):
+	# closing beat plays as dialogue lines. The chain is scoped to
+	# GANG battles only — a stale chain flag must never let a wild or
+	# trainer win pop a gang fight (review item 4).
+	if result == "win" and GS.battle_kind == "gang" and GS.flags.has("battle_chain"):
 		var chain: Array = GS.flags["battle_chain"]
 		if chain.size() > 0:
 			var next_id: String = chain.pop_front()
@@ -624,10 +747,15 @@ func exit_battle() -> void:
 			var beat: Dictionary = Story.gang4_after(GS) if done_id == "gang4_after" else Story.gang5_after(GS)
 			if GS.qa_systems:
 				GS.qa_log.append("CHAIN_DONE " + done_id)
+				GS.qa_log.append("BATTLE_EXIT result=win chain_done")
 			else:
-				Services.show_dialogue(GS, beat.get("who",""), beat.get("lines",[]))
-				GS.save_game()
-			if GS.qa_systems: GS.qa_log.append("BATTLE_EXIT result=win chain_done")
+				# The closing beat plays, and THEN the player returns to
+				# the world. The old code showed the dialogue and
+				# returned without ever changing scene — a soft-lock in
+				# the finished battle (review item 2a).
+				Services.show_dialogue(GS, beat.get("who",""), beat.get("lines",[]), [], func():
+					GS.save_game()
+					get_tree().change_scene_to_file("res://game/world.tscn"))
 			return
 	GS.battle_kind = "wild"
 	GS.battle_trainer = {}

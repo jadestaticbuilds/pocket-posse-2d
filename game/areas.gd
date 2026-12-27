@@ -64,7 +64,8 @@ static func all() -> Dictionary:
 	d = _route("old_stage_road", "The Old Stage Road", Color(0.74, 0.63, 0.40), Color(0.70, 0.59, 0.37))
 	d["zones"] = [_z(3, 4, 12, 9, 3, "dry"), _z(25, 4, 12, 9, 3, "dry"), _z(4, 18, 13, 8, 3, "dry"), _z(24, 18, 12, 8, 3, "dry")]
 	d["signs"] = [_s(20, 27, "OLD STAGE ROAD - CALICHE CROSSING NORTH"), _s(8, 10, "A stopped stagecoach, long emptied.")]
-	d["npcs"] = [_n("Line Rider", 22, 14, Color(0.4, 0.35, 0.25), ["Dry grass and scrub country now. Critters hear you sooner here, so walk soft.", "Caliche Crossing is north. Ross Calloway brands his herd in the yard there."])]
+	d["npcs"] = [_n("Line Rider", 22, 14, Color(0.4, 0.35, 0.25), ["Dry grass and scrub country now. Critters hear you sooner here, so walk soft.", "Caliche Crossing is north. Ross Calloway brands his herd in the yard there."]),
+		_n("Wagon Driver Ortiz", 12, 20, Color(0.38, 0.42, 0.3), ["Ortiz drove the Vesper road in its good years and still keeps the schedule."], {"type": "trainer", "id": "stage_road_driver"})]
 	d["triggers"] = [_t(19, 28, "home_valley", 19, 2), _t(20, 28, "home_valley", 20, 2),
 		_t(19, 1, "trading_post", 19, 27), _t(20, 1, "trading_post", 20, 27)]
 	A["old_stage_road"] = d
@@ -92,6 +93,7 @@ static func all() -> Dictionary:
 	# ---------------- CALICHE FLATS (table 4) ----------------
 	d = _route("caliche_flats", "Caliche Flats", Color(0.82, 0.68, 0.45), Color(0.78, 0.64, 0.42))
 	d["zones"] = [_z(4, 4, 14, 10, 4, "scrub"), _z(22, 4, 14, 10, 4, "scrub"), _z(5, 18, 13, 8, 4, "scrub"), _z(23, 18, 13, 8, 4, "scrub")]
+	d["npcs"] = [_n("Herder Vance", 14, 14, Color(0.44, 0.38, 0.26), ["Vance herds goats across the caliche and fights to pass the noon hour."], {"type": "trainer", "id": "caliche_herder"})]
 	d["signs"] = [_s(20, 15, "CALICHE FLATS"), _s(34, 8, "SAGUARO STAND EAST - BRAND BADGE COUNTRY")]
 	d["triggers"] = [_t(1, 15, "trading_post", 37, 15), _t(1, 16, "trading_post", 37, 16),
 		_t(38, 15, "saguaro_stand", 2, 15, "brand", "", ["The Saguaro Stand is old country. The wardens' word and Ross's Brand Badge open it."]), _t(38, 16, "saguaro_stand", 2, 16, "brand", "", ["The Saguaro Stand is old country. Ross's Brand Badge opens it."])]
@@ -113,7 +115,8 @@ static func all() -> Dictionary:
 	d["zones"] = [_z(3, 4, 14, 7, 6, "reeds"), _z(23, 4, 14, 7, 6, "reeds"), _z(3, 18, 14, 8, 6, "reeds"), _z(23, 18, 14, 8, 6, "reeds"), _z(2, 13, 36, 3, 6, "reeds", 0.08)]
 	d["banks"] = [Vector2i(19, 12), Vector2i(20, 12), Vector2i(19, 17), Vector2i(20, 17)]
 	d["signs"] = [_s(20, 20, "COBB'S CROSSING - WADE SLOW"), _s(20, 6, "MERRITT LANDING NORTH")]
-	d["npcs"] = [_n("Old Cobb", 22, 18, Color(0.5, 0.42, 0.3), ["I ferried this reach sixty years. I ferried Vesper Flats out, family by family, the year the spring failed. I remember the order they left in.", "Charge is what you think it is worth, in coin or news. Wade slow. The reeds decide if you are worth meeting."])]
+	d["npcs"] = [_n("Old Cobb", 22, 18, Color(0.5, 0.42, 0.3), ["I ferried this reach sixty years. I ferried Vesper Flats out, family by family, the year the spring failed. I remember the order they left in.", "Charge is what you think it is worth, in coin or news. Wade slow. The reeds decide if you are worth meeting."]),
+		_n("Fisher Ana", 8, 10, Color(0.42, 0.44, 0.34), ["Ana casts from this bank every morning and defends the spot like a deed."], {"type": "trainer", "id": "wetland_fisher"})]
 	d["triggers"] = [_t(19, 28, "trading_post", 19, 2), _t(20, 28, "trading_post", 20, 2),
 		_t(19, 1, "river_landing", 19, 27), _t(20, 1, "river_landing", 20, 27)]
 	A["wetland_road"] = d
@@ -170,9 +173,18 @@ static func all() -> Dictionary:
 		_n("Gate Warden", 36, 14, Color(0.32, 0.40, 0.28), ["Stop at the gate and register. Two catches per visit, warden's choice of ground, and the season's counted species are observe-only. Those are the rules inside this canyon.", "Registering your visit now. Walk it, watch, and be watched."], {"type": "gate", "flag": "preserve_visit"}),
 		_n("Chief Warden Ines Duarte", 24, 8, Color(0.30, 0.36, 0.24), ["Ines Duarte. I was a poacher as a girl, the best in three counties. That is why the wardens hired me, and why I am hard on orb thieves.", "Out there it is not yours because you can catch it. What makes anything yours? Answer it in the canyon, on my ground."], {"type": "boss", "id": "ines", "badge": "warden", "req_flag": "preserve_visit", "post": ["Warden Badge earned. The canyon is a little less afraid of you now. That is the highest praise it gives."]}),
 		_n("Felix Aranda", 8, 22, Color(0.42, 0.30, 0.34), ["Just a traveller, friend. Just passing through the canyon. Nothing in my bags worth a warden's time."]),
-		_n("Warden", 33, 27, Color(0.34, 0.40, 0.27), ["Six of us on rotation. Ex-poachers, ex-riders, and one ex-clerk who came for the quiet and stayed for the work."])]
+		_n("Warden", 33, 27, Color(0.34, 0.40, 0.27), ["Six of us on rotation. Ex-poachers, ex-riders, and one ex-clerk who came for the quiet and stayed for the work."]),
+		_n("Warden Iker", 30, 10, Color(0.34, 0.40, 0.27), ["Warden Iker walks the canyon mouth. A sparring round is how wardens say hello."], {"type": "trainer", "id": "canyon_watcher"})]
+	# The canyon mouth is a fence line at column 20 with a five-row gate:
+	# solid fence above and below, gate triggers on EVERY gate row
+	# (row 13 used to be an ungated hole you could stroll through
+	# sideways — review item 17). Registered walkers pass freely;
+	# the unregistered are turned back with the warden's message.
+	d["furniture"] = [_f(20, 1, 1, 11, Color(0.45, 0.33, 0.2), "gate fence"), _f(20, 17, 1, 12, Color(0.45, 0.33, 0.2), "gate fence")]
+	d["spawn"] = Vector2i(35, 15) # east of the gate, by the Gate Warden (the route default sat on the new fence line)
 	d["triggers"] = [_t(38, 15, "canyon_walls", 2, 15), _t(38, 16, "canyon_walls", 2, 16),
 		_t(20, 12, "preserve", 20, 13, "", "preserve_visit", ["The canyon mouth is gated. Register with the Gate Warden first. The rules are on the sign, and the wardens mean them."]),
+		_t(20, 13, "preserve", 20, 13, "", "preserve_visit", ["The canyon mouth is gated. Register with the Gate Warden first."]),
 		_t(20, 14, "preserve", 20, 13, "", "preserve_visit", ["The canyon mouth is gated. Register with the Gate Warden first."]),
 		_t(20, 15, "preserve", 20, 13, "", "preserve_visit", ["The canyon mouth is gated. Register with the Gate Warden first."]),
 		_t(20, 16, "preserve", 20, 13, "", "preserve_visit", ["The canyon mouth is gated. Register with the Gate Warden first."])]
@@ -245,8 +257,9 @@ static func all() -> Dictionary:
 	d["signs"] = [_s(20, 13, "ALTO MESA - NOTHING NEW IN A HUNDRED YEARS"), _s(33, 12, "THE TERRACED RING"), _s(8, 16, "LADDERS UP TO THE MESA TOP AND THE DAWN SHELF")]
 	d["npcs"] = [
 		_n("Anselmo 'Sel' Quintero", 33, 14, Color(0.45, 0.36, 0.22), ["Sel Quintero. I decide which of the old houses gets repaired this year, and which one waits.", "We keep everything here. It is slow and it is heavy. What is worth keeping at that price? The ring answers it one terrace at a time, upward."], {"type": "boss", "id": "sel", "badge": "terrace", "post": ["Terrace Badge. My Plateauback carries a better town than mine, he says. Nothing on it is waiting for repairs."]}),
-		_n("Map-Maker", 24, 12, Color(0.40, 0.38, 0.30), ["I draw the mesa the way it repairs itself: one terrace at a time. Sky moves are learned by watching the dawn shelf. "], {"type": "tutor", "id": "mesa_mapmaker"}),
-		_n("Terrace Keeper", 12, 14, Color(0.48, 0.40, 0.28), ["At dawn the whole town saw the Phoenix carry the light up the mesa side. The way weather is seen. Nobody cheered. Everybody watched."])]
+		_n("Map-Maker", 24, 12, Color(0.40, 0.38, 0.30), ["I draw the mesa the way it repairs itself: one terrace at a time. Sky moves are learned by watching the dawn shelf. "], {"type": "tutor", "id": "mapmaker"}),
+		_n("Terrace Keeper", 12, 14, Color(0.48, 0.40, 0.28), ["At dawn the whole town saw the Phoenix carry the light up the mesa side. The way weather is seen. Nobody cheered. Everybody watched."]),
+		_n("Mason Tere", 16, 18, Color(0.46, 0.40, 0.30), ["Tere repairs the terrace she is standing on, every day, whether it needs it or not."], {"type": "trainer", "id": "mesa_mason"})]
 	d["triggers"] = [_t(19, 28, "mesa_climb", 19, 2), _t(20, 28, "mesa_climb", 20, 2),
 		_t(38, 15, "mesa_top", 2, 15), _t(38, 16, "mesa_top", 2, 16),
 		_t(1, 15, "vesper_flats", 37, 15, "terrace", "", ["The old road west goes to Vesper Flats, a town the railroad left. Sel's Terrace Badge opens this road."]),
@@ -272,7 +285,7 @@ static func all() -> Dictionary:
 	d["zones"] = [_z(14, 20, 12, 8, 14, "spring", 0.09)]
 	d["signs"] = [_s(20, 13, "VESPER FLATS - THE EVENING HOUR"), _s(20, 19, "THE DRY SPRING - ONE GREEN CORNER STILL SEEPS"), _s(33, 12, "HOTEL COURTYARD - LAMPLIGHT AFTER DARK")]
 	d["npcs"] = [
-		_n("Alba Reyes", 33, 14, Color(0.35, 0.30, 0.38), ["Alba Reyes. I came to the hotel as a cook, and I inherited it by staying. Register is open, lamps are trimmed, beds are made.", "Some things are worth keeping even when the world has moved on. What are you keeping? In my courtyard, after dark, by lamplight. Those are my terms."], {"type": "boss", "id": "alba", "badge": "vesper", "post": ["Vesper Badge. You kept your word and your lamp lit. The town notices that. I notice it."]}),
+		_n("Alba Reyes", 33, 14, Color(0.35, 0.30, 0.38), ["Alba Reyes. I came to the hotel as a cook, and I inherited it by staying. Register is open, lamps are trimmed, beds are made.", "Some things are worth keeping even when the world has moved on. What are you keeping? In my courtyard, after dark, by lamplight. Those are my terms."], {"type": "boss", "id": "alba", "badge": "vesper", "tutor": "alba", "post": ["Vesper Badge. You kept your word and your lamp lit. The town notices that. I notice it.", "And after dark, in this courtyard, I teach what the night teaches. Bring a critter that has behaved well in my hotel, and we will see to its lessons."]}),
 		_n("Sadie Larkin", 24, 22, Color(0.55, 0.25, 0.35), ["I got here first. Helped Alba a week without being asked. Riders watched this hotel two nights running, and left. I am angry, and not at you. At everyone who let this town empty."], {"type": "rival", "n": 3, "done_flag": "rival3_done"}),
 		_n("Traveller", 12, 14, Color(0.44, 0.38, 0.30), ["Scouts watched the hotel for two nights and left. Alba reports it the way she reports the weather."], {"type": "story", "id": "gang3_scouts"}),
 		_n("The Dry Spring", 20, 24, Color(0.30, 0.42, 0.45), ["Dry cracked earth, and one green corner where something still seeps. At night the Wispling line drifts where the water was. If a Mooncoyote yips in the open street tonight, something may answer."], {"type": "legendary", "id": "coyote_night"})]
@@ -287,7 +300,8 @@ static func all() -> Dictionary:
 	d["signs"] = [_s(20, 8, "BEA HOLLANDER'S STATION - THE WINDMILL CIRCLE"), _s(20, 20, "STORM COUNTRY. WHEN THE AIR GOES STILL, LISTEN FOR BOOMING.")]
 	d["npcs"] = [
 		_n("Beatrice 'Bea' Hollander", 20, 10, Color(0.30, 0.38, 0.48), ["Bea Hollander. Biggest grazing station on the plains, a day's ride in every direction, run from a windmill circle my grandmother planted.", "I own more land than you will walk in a year. Tell me what it is for. Beat me, and my gates, wells, and short cuts are yours for good. That is a business proposition."], {"type": "boss", "id": "bea", "badge": "windmill", "post": ["Windmill Badge. Gates, wells, and short cuts are open to you for good. A deal is a deal."]}),
-		_n("Station Hand", 26, 12, Color(0.44, 0.40, 0.30), ["When a storm is on the plains, the fair-weather table is done. Nothing about it is safe, and Bea will tell you so herself."])]
+		_n("Station Hand", 26, 12, Color(0.44, 0.40, 0.30), ["When a storm is on the plains, the fair-weather table is done. Nothing about it is safe, and Bea will tell you so herself."]),
+		_n("Station Rider Cole", 14, 20, Color(0.42, 0.40, 0.30), ["Cole rides Bea Hollander's fence lines and has opinions about the weather."], {"type": "trainer", "id": "plains_rider"})]
 	d["triggers"] = [_t(38, 15, "vesper_flats", 2, 15), _t(38, 16, "vesper_flats", 2, 16),
 		_t(1, 15, "rail_line", 37, 15, "windmill", "", ["The rail line runs west, and a train is stopped on it, gently, the way a man parks a carriage. Bea's Windmill Badge opens this road."]),
 		_t(1, 16, "rail_line", 37, 16, "windmill", "", ["The rail line runs west. The Windmill Badge opens this road."])]
@@ -299,7 +313,8 @@ static func all() -> Dictionary:
 	d["signs"] = [_s(20, 15, "THE RAIL LINE - FAIRGROUND EDGE EAST OF FAIR JUNCTION"), _s(31, 15, "A STOPPED TRAIN. NO WRECK. SOMEONE STOPPED IT GENTLY.")]
 	d["npcs"] = [
 		_n("Dutch Doyle", 31, 13, Color(0.32, 0.34, 0.40), ["Dutch Doyle. I can stop a train anywhere, gently, without wrecking it. I was fired for running an engine past a washed-out bridge to get a town its medicine. Silas is the only man who ever asked what the firing was for."], {"type": "story", "id": "gang4_train"}),
-		_n("Sadie Larkin", 28, 17, Color(0.55, 0.25, 0.35), ["Of course I was a passenger. The powder was already moved, but the baggage car is ours to save. I cover the baggage car. I am magnificent, and I will say so."])]
+		_n("Sadie Larkin", 28, 17, Color(0.55, 0.25, 0.35), ["Of course I was a passenger. The powder was already moved, but the baggage car is ours to save. I cover the baggage car. I am magnificent, and I will say so."]),
+		_n("Rail Hand Piotr", 12, 10, Color(0.40, 0.38, 0.32), ["Piotr walks the rail line with a spike maul and a standing challenge."], {"type": "trainer", "id": "rail_hand"})]
 	d["triggers"] = [_t(38, 15, "storm_plains", 2, 15), _t(38, 16, "storm_plains", 2, 16),
 		_t(1, 15, "railroad_town", 37, 15), _t(1, 16, "railroad_town", 37, 16)]
 	A["rail_line"] = d
@@ -336,11 +351,11 @@ static func all() -> Dictionary:
 	d["signs"] = [_s(20, 24, "THE HIGH NOON GROUNDS - FOUR YARDS, ONE HIGH RING"), _s(20, 6, "THE HIGH RING - IN THE LIVING MOUNTAIN'S SHADOW")]
 	d["npcs"] = [
 		_n("Sadie Larkin", 20, 25, Color(0.55, 0.25, 0.35), ["Last one, then. Full strength, both starters grown. Whoever wins, I walk you up to the high ring. Somebody from the valley should."], {"type": "rival", "n": 5, "done_flag": "rival5_done"}),
-		_n("Gideon Marsh", 8, 18, Color(0.34, 0.32, 0.36), ["Gideon Marsh. Retired warden of the deep cave roads. I have not seen noon in forty years, and I chose the first yard on purpose."], {"type": "boss", "id": "gideon", "badge": "", "post": ["The first yard is yours. The dark taught you well."]}),
-		_n("Odessa Vale", 31, 18, Color(0.50, 0.36, 0.24), ["Odessa Vale. I walk caravans through mirage country. I have never lost a traveller. Only, once, a road."], {"type": "boss", "id": "odessa", "badge": "", "post": ["The second yard is yours. You found the road I lost."]}),
-		_n("Captain Aurelio Paz", 8, 10, Color(0.30, 0.40, 0.50), ["Captain Aurelio Paz, mesa sky watcher. I keep the storm glass and call the weather for three towns."], {"type": "boss", "id": "aurelio", "badge": "", "post": ["The third yard is yours. Clear skies behind you."]}),
-		_n("Hattie Lindqvist", 31, 10, Color(0.42, 0.30, 0.40), ["Hattie Lindqvist. Storm chaser, the railroad's weather scout. I ride toward the fronts everyone else rides from."], {"type": "boss", "id": "hattie", "badge": "", "post": ["The fourth yard is yours. Ride on up. He is waiting."]}),
-		_n("Eli Ward, Champion", 20, 5, Color(0.40, 0.30, 0.20), ["Elias Ward. First champion of these grounds, back when they were just a ring of stones. Sage and I surveyed this whole territory together, once.", "You have seen the whole of it now. What is it for? I ask it before the fight, not after. By now, you know what it is."], {"type": "boss", "id": "eli", "badge": "", "post": ["Walk the crossing quietly, with your whole posse out. The manner of it is the answer."]})]
+		_n("Gideon Marsh", 8, 18, Color(0.34, 0.32, 0.36), ["Gideon Marsh. Retired warden of the deep cave roads. I have not seen noon in forty years, and I chose the first yard on purpose."], {"type": "boss", "id": "gideon", "badge": "", "done_flag": "elite_gideon_done", "post": ["The first yard is yours. The dark taught you well."]}),
+		_n("Odessa Vale", 31, 18, Color(0.50, 0.36, 0.24), ["Odessa Vale. I walk caravans through mirage country. I have never lost a traveller. Only, once, a road."], {"type": "boss", "id": "odessa", "badge": "", "done_flag": "elite_odessa_done", "req_flag": "elite_gideon_done", "req_lines": ["The yards are taken in order, traveller. Gideon's dark yard is first. It is always first."], "post": ["The second yard is yours. You found the road I lost."]}),
+		_n("Captain Aurelio Paz", 8, 10, Color(0.30, 0.40, 0.50), ["Captain Aurelio Paz, mesa sky watcher. I keep the storm glass and call the weather for three towns."], {"type": "boss", "id": "aurelio", "badge": "", "done_flag": "elite_aurelio_done", "req_flag": "elite_odessa_done", "req_lines": ["In order, sky watcher to sky watcher. Odessa's yard stands between us. Walk it first."], "post": ["The third yard is yours. Clear skies behind you."]}),
+		_n("Hattie Lindqvist", 31, 10, Color(0.42, 0.30, 0.40), ["Hattie Lindqvist. Storm chaser, the railroad's weather scout. I ride toward the fronts everyone else rides from."], {"type": "boss", "id": "hattie", "badge": "", "done_flag": "elite_hattie_done", "req_flag": "elite_aurelio_done", "req_lines": ["Aurelio reads the sky before I ride it. His yard first, then mine. That is the order of the grounds."], "post": ["The fourth yard is yours. Ride on up. He is waiting."]}),
+		_n("Eli Ward, Champion", 20, 5, Color(0.40, 0.30, 0.20), ["Elias Ward. First champion of these grounds, back when they were just a ring of stones. Sage and I surveyed this whole territory together, once.", "You have seen the whole of it now. What is it for? I ask it before the fight, not after. By now, you know what it is."], {"type": "boss", "id": "eli", "badge": "", "done_flag": "champion_done", "req_flag": "elite_hattie_done", "req_lines": ["Ward is not being rude. The high ring is earned in order: four yards, then the Champion. Hattie's yard is the last of the four."], "post": ["Walk the crossing quietly, with your whole posse out. The manner of it is the answer."]})]
 	d["triggers"] = [_t(19, 28, "railroad_town", 19, 2), _t(20, 28, "railroad_town", 20, 2),
 		_t(19, 1, "living_mountain", 19, 27, "", "champion_done", ["The crossing is the last dealing of the story, and it comes after the Champion. Eli Ward waits at the high ring."]),
 		_t(20, 1, "living_mountain", 20, 27, "", "champion_done", ["The crossing comes after the Champion. Eli Ward waits at the high ring."])]
@@ -362,8 +377,8 @@ static func all() -> Dictionary:
 	d["buildings"] = [_b("Ranch House (Callahan)", 11, 3, 8, 5, Color(0.82, 0.62, 0.44), "adobe")]
 	d["signs"] = [_s(15, 13, "CRITTER RANCH - POND PEN, SHADE PEN, BURROW FIELD"), _s(15, 19, "SOUTH GATE - HOME VALLEY")]
 	d["npcs"] = [
-		_n("Amos Callahan", 12, 12, Color(0.42, 0.36, 0.26), ["Amos Callahan. I keep the habitat pens: pond, shade, and burrow field. Critters left here are kept by habitat, not by box."]),
-		_n("Ruth Callahan", 18, 12, Color(0.55, 0.35, 0.30), ["Ruth Callahan. I keep the field book of every critter ever left here, in handwriting like print. Fifty-one years married, and we still finish each other's counts."])]
+		_n("Amos Callahan", 12, 12, Color(0.42, 0.36, 0.26), ["Amos Callahan. I keep the habitat pens: pond, shade, and burrow field. Critters left here are kept by habitat, not by box.", "Leave one with me, or take one back out — the pens are a counter, not a vault."], {"type": "ranch_box"}),
+		_n("Ruth Callahan", 18, 12, Color(0.55, 0.35, 0.30), ["Ruth Callahan. I keep the field book of every critter ever left here, in handwriting like print. Fifty-one years married, and we still finish each other's counts.", "Who is boarding, and who is walking out? Show me the book."], {"type": "ranch_box"})]
 	d["triggers"] = [_t(14, 20, "home_valley", 2, 37), _t(15, 20, "home_valley", 2, 37)]
 	d["spawn"] = Vector2i(15, 18)
 	A["critter_ranch"] = d
@@ -391,7 +406,7 @@ static func all() -> Dictionary:
 		["int_rt_rest", "Rest House — Fair Junction", "railroad_town", 31, 12, "rest", "Rest Keeper Bea-Lou", rest_lines, {"type": "heal"}],
 		["int_rt_store", "General Store — Fair Junction", "railroad_town", 8, 12, "store", "Storekeeper", shop_lines, {"type": "shop", "town": "railroad_town"}],
 		["int_rt_depot", "Railroad Depot — Fair Junction", "railroad_town", 20, 11, "depot", "Depot Agent", depot_lines, {"type": "railroad"}],
-		["int_rt_forge", "Hollis's Forge — Fair Junction", "railroad_town", 8, 27, "forge", "Hollis Pryor", ["Hollis Pryor. This forge is the warmest room in the new country. I made every hinge in the depot by hand, and I will tell you so.", "My anvil is a section of the first rail laid in this territory, cut down. Iron moves are taught here, to critters that need shoeing and riders that need patience."], {"type": "tutor", "id": "hollis_iron"}],
+		["int_rt_forge", "Hollis's Forge — Fair Junction", "railroad_town", 8, 27, "forge", "Hollis Pryor", ["Hollis Pryor. This forge is the warmest room in the new country. I made every hinge in the depot by hand, and I will tell you so.", "My anvil is a section of the first rail laid in this territory, cut down. Iron moves are taught here, to critters that need shoeing and riders that need patience."], {"type": "tutor", "id": "blacksmith"}],
 		["int_rt_telegraph", "Telegraph Office — Fair Junction", "railroad_town", 33, 26, "telegraph", "Pearl Sandoval", ["Pearl Sandoval, fastest key in the territory. I know everything said on my wire and I repeat none of it.", "Trades are made over this counter, with me as witness."], {"type": "trade"}],
 		["int_preserve_station", "Warden Station — The Preserve", "preserve", 32, 27, "station_house", "Warden", ["Warden station. Beds for wardens and weather for everybody. Rest if you need it; the canyon keeps its own hours."], {"type": "heal"}],
 		["int_hn_camp", "Fair Camp — High Noon Grounds", "high_noon", 8, 28, "camp", "Camp Keeper", ["A fair camp of canvas and wagons, gathered for the season. Soup's on. Rest before the yards, traveller."], {"type": "heal"}],

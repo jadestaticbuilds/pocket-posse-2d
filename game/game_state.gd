@@ -45,6 +45,27 @@ func flag(f: String, default_v: Variant = false) -> Variant:
 var items: Dictionary = {"tonic": 0, "saguaro_bloom": 0} # consumables (SHOP in data.gd)
 var qa_systems: bool = false
 
+# --- Fix pass (Dec 26, 2026, post-review) ---
+var day: int = 0 # days since New Game; time_min is time-of-day [0,1440)
+var rng := RandomNumberGenerator.new() # shared world RNG, seeded ONCE per session
+var tapped_tiles: Array = [] # tank/cottonwood taps persist across scene reloads
+var battle_context: String = "" # "" | "water" | "casting" | "tap" — set by world at encounter start
+var last_load_error: String = "" # why the last load_game() failed (shown on the title screen)
+
+func advance_minutes(n: int) -> void:
+	# The clock wraps at midnight and the DAY advances with it (the old
+	# code wrapped time_min alone, so day was always 0 and the Eclipse
+	# Coyote's covered-moon night, day % 7 == 6, could never occur).
+	var total := time_min + n
+	if total >= 0:
+		day += total / 1440
+		time_min = total % 1440
+	else:
+		time_min = total
+	# A night guest leaves at dawn, whenever the clock gets there.
+	if bool(flags.get("coyote_night_active", false)) and time_min >= 300 and time_min < 1140:
+		Story.coyote_leave_at_dawn(self)
+
 # --- Trigger implementations (S1). W1 calls these. ---
 func _begin_battle(trainer: Dictionary, kind: String) -> void:
 	if trainer.is_empty(): return
@@ -97,21 +118,25 @@ func start_story(id: String) -> void:
 	# through the services overlay. In QA mode, effects still apply.
 	var beat: Dictionary = Story.begin(self, id)
 	if id in ["gang4_train", "gang6_deepcave"]:
-		# These beats open with narration, then hand to a battle/chain.
+		# These beats open with narration, then hand to a battle/chain —
+		# but only if the beat actually armed one. A finished chain must
+		# never replay (review item 2b): gang4 arms flags["battle_chain"],
+		# gang6 arms pending_story == "gang6_resolution".
 		if qa_systems:
 			qa_log.append("STORY " + id)
 		else:
 			Services.show_dialogue(self, beat.get("who",""), beat.get("lines",[]), [], func():
 				if id == "gang4_train":
-					start_gang_battle("dutch_crew1")
+					if flags.has("battle_chain"): start_gang_battle("dutch_crew1")
 				elif id == "gang6_deepcave":
-					start_gang_battle("silas"))
+					if pending_story == "gang6_resolution": start_gang_battle("silas"))
 		return
 	if id == "gang5_hotel":
 		if qa_systems:
 			qa_log.append("STORY " + id)
 		else:
-			Services.show_dialogue(self, beat.get("who",""), beat.get("lines",[]), [], func(): start_gang_battle("felix_hotel"))
+			Services.show_dialogue(self, beat.get("who",""), beat.get("lines",[]), [], func():
+				if flags.has("battle_chain"): start_gang_battle("felix_hotel"))
 		return
 	if qa_systems:
 		qa_log.append("STORY " + id)
@@ -143,6 +168,7 @@ func _ready() -> void:
 			var ev := InputEventKey.new()
 			ev.physical_keycode = KEY_Z
 			InputMap.action_add_event("ui_accept", ev)
+	rng.randomize() # once per session — never reseeded per scene entry
 	has_save = FileAccess.file_exists("user://save.json")
 	var args := OS.get_cmdline_user_args()
 	if "--qa-playthrough" in args or "--qa-shot" in args or "--dir-test" in args:
@@ -151,6 +177,7 @@ func _ready() -> void:
 func new_member(sp: String, lvl: int) -> Dictionary:
 	return {"species": sp, "level": lvl, "xp": 0,
 		"hp": GameData.maxhp(sp, lvl), "status": "", "dust_turns": 0, "poison_turns": 0,
+		"sleep_turns": 0,
 		"moves": GameData.moves_at_level(sp, lvl)}
 
 func heal_all() -> void:
@@ -159,6 +186,7 @@ func heal_all() -> void:
 		m["status"] = ""
 		m["dust_turns"] = 0
 		m["poison_turns"] = 0
+		m["sleep_turns"] = 0
 
 func party_alive() -> bool:
 	for m in party:
@@ -175,11 +203,17 @@ func _normalise_member(d: Dictionary) -> Dictionary:
 	# saves, older member dicts) fall back to defaults — migration path.
 	var m := {"species": d["species"], "level": int(d["level"]), "xp": int(d.get("xp", 0)),
 		"hp": int(d["hp"]), "status": d.get("status", ""), "dust_turns": int(d.get("dust_turns", 0)),
-		"poison_turns": int(d.get("poison_turns", 0)), "moves": d.get("moves", GameData.moves_at_level(d["species"], int(d["level"])))}
+		"poison_turns": int(d.get("poison_turns", 0)), "sleep_turns": int(d.get("sleep_turns", 0)),
+		"moves": d.get("moves", GameData.moves_at_level(d["species"], int(d["level"])))}
+	m["hp"] = clampi(int(m["hp"]), 0, GameData.maxhp(m["species"], int(m["level"])))
 	for opt in ["guest", "night_guest", "crossing", "crossing_kind"]:
 		if d.has(opt): m[opt] = bool(d[opt])
 	if d.has("tutored"): m["tutored"] = d["tutored"]
 	return m
+
+const SAVE_PATH := "user://save.json"
+const SAVE_TMP := "user://save.json.tmp"
+const SAVE_BAK := "user://save.json.bak"
 
 func save_game() -> void:
 	var data := {"party": party, "orbs": orbs, "starter": starter_choice,
@@ -187,40 +221,90 @@ func save_game() -> void:
 		"facing": player_facing,
 		# S1 extension (save v2). Stage 1 readers ignore unknown keys.
 		"v": 2, "money": money, "badges": badges, "flags": flags, "box": box,
-		"time_min": time_min, "weather": weather, "battle_kind": battle_kind,
-		"items": items}
-	var f := FileAccess.open("user://save.json", FileAccess.WRITE)
-	if f:
-		f.store_string(JSON.stringify(data))
-		f.close()
+		"time_min": time_min, "day": day, "weather": weather, "battle_kind": battle_kind,
+		"items": items, "tapped": tapped_tiles}
+	# Write to a temp file first, keep the last good save as a backup,
+	# then rename over the real save — a crash mid-write can no longer
+	# truncate the only copy (review item 30).
+	var f := FileAccess.open(SAVE_TMP, FileAccess.WRITE)
+	if not f: return
+	f.store_string(JSON.stringify(data))
+	f.close()
+	if FileAccess.file_exists(SAVE_PATH) and _read_save_file(SAVE_PATH) is Dictionary:
+		DirAccess.rename_absolute(SAVE_PATH, SAVE_BAK)
+	DirAccess.rename_absolute(SAVE_TMP, SAVE_PATH)
 	has_save = true
 
-func load_game() -> bool:
-	if not FileAccess.file_exists("user://save.json"): return false
-	var f := FileAccess.open("user://save.json", FileAccess.READ)
+func _read_save_file(path: String) -> Variant:
+	if not FileAccess.file_exists(path): return null
+	var f := FileAccess.open(path, FileAccess.READ)
+	if not f: return null
 	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	if not (parsed is Dictionary): return false
+	f.close()
+	return parsed
+
+func _member_valid(d: Variant) -> bool:
+	if not (d is Dictionary): return false
+	if not d.has("species") or not GameData.SPECIES.has(String(d["species"])): return false
+	if not d.has("level") or not d.has("hp"): return false
+	var lvl := int(d["level"])
+	return lvl >= 1 and lvl <= 100
+
+func load_game() -> bool:
+	last_load_error = ""
+	var parsed: Variant = _read_save_file(SAVE_PATH)
+	if not (parsed is Dictionary):
+		# Fall back to the last good backup before giving up.
+		var bak: Variant = _read_save_file(SAVE_BAK)
+		if bak is Dictionary:
+			parsed = bak
+			last_load_error = "Main save was unreadable; restored the backup save."
+		else:
+			if FileAccess.file_exists(SAVE_PATH):
+				last_load_error = "The save file could not be read."
+			return false
+	for m in parsed.get("party", []):
+		if not _member_valid(m):
+			last_load_error = "The save file holds a critter this build does not know."
+			return false
+	for m in parsed.get("box", []):
+		if not _member_valid(m):
+			last_load_error = "The save file holds a critter this build does not know."
+			return false
 	party.clear()
 	for m in parsed.get("party", []):
 		party.append(_normalise_member(m))
-	orbs = int(parsed.get("orbs", 0))
+	orbs = maxi(0, int(parsed.get("orbs", 0)))
 	starter_choice = parsed.get("starter", "")
 	ranch_count = int(parsed.get("ranch", 0))
 	area = parsed.get("area", "town")
 	var p: Array = parsed.get("pos", [960, 1560])
+	if p.size() < 2: p = [960, 1560]
 	player_pos = Vector2(float(p[0]), float(p[1]))
 	player_facing = parsed.get("facing", "down")
 	# S1 extension: every key defaults, so a Stage 1-format save (no
 	# money/badges/flags/box/time/weather/items) loads clean.
-	money = int(parsed.get("money", 0))
+	money = maxi(0, int(parsed.get("money", 0)))
 	badges.clear()
 	for b in parsed.get("badges", []): badges.append(String(b))
 	flags = parsed.get("flags", {}).duplicate(true) if parsed.get("flags", {}) is Dictionary else {}
+	# Chain state never survives a reload: battle_chain / on_chain_done
+	# describe a battle sequence in progress, and a stale chain made the
+	# next WILD win pop a gang fight after loading (review item 4).
+	flags.erase("battle_chain")
+	flags.erase("on_chain_done")
+	pending_story = ""
 	box.clear()
 	for m in parsed.get("box", []):
 		box.append(_normalise_member(m))
 	if ranch_count == 0 and box.size() > 0: ranch_count = box.size()
+	day = maxi(0, int(parsed.get("day", 0)))
 	time_min = int(parsed.get("time_min", 600))
+	if time_min >= 1440 or time_min < 0: # legacy saves could carry a raw minute count
+		day += time_min / 1440 if time_min >= 0 else 0
+		time_min = time_min % 1440 if time_min >= 0 else 600
+	tapped_tiles.clear()
+	for t in parsed.get("tapped", []): tapped_tiles.append(String(t))
 	weather = String(parsed.get("weather", ""))
 	battle_kind = String(parsed.get("battle_kind", "wild"))
 	items = {"tonic": 0, "saguaro_bloom": 0}
@@ -231,8 +315,9 @@ func load_game() -> bool:
 	return party.size() > 0 or starter_choice == ""
 
 func delete_save() -> void:
-	if FileAccess.file_exists("user://save.json"):
-		DirAccess.remove_absolute("user://save.json")
+	for path in [SAVE_PATH, SAVE_TMP, SAVE_BAK]:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
 	has_save = false
 
 func make_baked_sprite(critter_name: String, display_h: float) -> AnimatedSprite2D:

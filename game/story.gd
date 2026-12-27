@@ -22,9 +22,9 @@ static func begin(gs, id: String) -> Dictionary:
 		"gang6_deepcave": return _gang6(gs)
 		"gang6_resolution": return _gang6_resolution(gs)
 		"saguaro_first": return _saguaro(gs)
-		"phoenix_dawn": return _phoenix_dawn(gs)
+		"phoenix_dawn": return _phoenix_dawn_or_join(gs)
 		"phoenix_join": return _phoenix_join(gs)
-		"river_deep": return _gang6(gs)
+		"river_deep": return _river_meet_or_guest(gs)
 		"river_guest": return _river_guest(gs)
 		"mountain_crossing": return _mountain_crossing(gs)
 		"mountain_kind": return _mountain_kind(gs)
@@ -64,6 +64,8 @@ static func _gang4(gs) -> Dictionary:
 	# The stopped train: sequential fights (noted simplification of the
 	# designed double battle — player + Sadie side by side; here Sadie
 	# covers the baggage car in the lines between the player's fights).
+	if bool(gs.flag("gang4_done", false)):
+		return _done(["The train runs its road again, on time, the way Dutch always meant it to. There is nothing left to win back here."], "The Rail Line")
 	gs.set_flag("gang4_started")
 	gs.flags["battle_chain"] = ["dutch_crew2","dutch_train"]
 	gs.flags["on_chain_done"] = "gang4_after"
@@ -82,6 +84,8 @@ static func gang4_after(gs) -> Dictionary:
 		"Dutch, before they ride off, tips his hat to the baggage car. Nobody ever asked him what the firing was for, except Silas. Remember that."], "The Stopped Train")
 
 static func _gang5(gs) -> Dictionary:
+	if bool(gs.flag("gang5_done", false)):
+		return _done(["The hotel is Alba's again, lamps lit, register open. The gang does not hold this house twice."], "Vesper Hotel")
 	gs.set_flag("gang5_started")
 	gs.flags["battle_chain"] = ["rider_hotel","dutch_hotel"]
 	gs.flags["on_chain_done"] = "gang5_after"
@@ -99,7 +103,11 @@ static func gang5_after(gs) -> Dictionary:
 
 static func _gang6(gs) -> Dictionary:
 	# Dialogue first, then the Silas fight; the resolution beat runs
-	# after the battle via GS.pending_story.
+	# after the battle via GS.pending_story. Reachable ONLY through the
+	# Echo Cave beat (gang6_deepcave, Silas's own NPC) — the River's
+	# meeting is a separate beat and must never arm this (item 7).
+	if bool(gs.flag("gang_resolved", false)):
+		return _done(["The dig face is quiet. The charges were never lit, the powder is surrendered, and the river runs its new course under all of it, unbothered."], "Echo Cave, the Deep Dark")
 	gs.set_flag("gang6_started")
 	gs.set_flag("met_river")
 	gs.pending_story = "gang6_resolution"
@@ -121,9 +129,29 @@ static func _gang6_resolution(gs) -> Dictionary:
 		"Pete gives you the scale. It is recognised by nothing and no one. It is a keepsake. It is also, Pete says, a scale. Both things."], "Echo Cave, the Deep Dark")
 
 # ------------------------------------------------------------ legendary
+static func _river_meet_or_guest(gs) -> Dictionary:
+	# The Underground River NPC in the Deep Dark. Before the gang's end
+	# this is a MEETING only — it used to route into _gang6 and arm the
+	# Silas resolution, which the next trainer win then consumed,
+	# skipping the Silas fight entirely (review item 7). After the
+	# Champion, the same meeting becomes the guest offer (item 8).
+	if bool(gs.flag("gang_resolved", false)) and bool(gs.flag("champion_done", false)):
+		return _river_guest(gs)
+	gs.set_flag("met_river")
+	return _done([
+		"Not a catch. A presence. A serpent longer than the cave, moving in its own new course, because the old one collapsed in a cave-in nobody caused.",
+		"It regards you the way weather regards a fence. Whatever dealing you and it may have comes later, and on its terms, not yours."], "Echo Cave, the Deep Dark")
+
 static func _saguaro(gs) -> Dictionary:
 	gs.set_flag("met_saguaro")
 	gs.set_flag("saguaro_kept")
+	if bool(gs.flag("saguaro_bloom_given", false)):
+		# The Bloom is a once-given gift (review item 18) — later visits
+		# are company, not a refill.
+		return _done([
+			"The Ancient Saguaro stands where it stood. Keeping company is still the whole of the dealing here.",
+			"It does not bloom twice for the same keeper. The one Bloom was the gift; the standing is the rest."], "The Saguaro Stand")
+	gs.set_flag("saguaro_bloom_given")
 	if not gs.items.has("saguaro_bloom"): gs.items["saguaro_bloom"] = 0
 	gs.items["saguaro_bloom"] = int(gs.items["saguaro_bloom"]) + 1
 	gs.set_flag("has_saguaro_bloom")
@@ -132,6 +160,14 @@ static func _saguaro(gs) -> Dictionary:
 		"Felix's poachers have marked it for its spine-rack and its bloom crown. You keep one night's watch over it, with the wardens' word behind you, and turn them off with Alba's lesson before Alba has taught it: some things are kept by staying.",
 		"Afterward it blooms, out of season, once. The Field Guide records it as met and kept company, a category of its own. It does not join you. A rooted elder cannot walk with a posse, and nobody pretends otherwise.",
 		"You carry one Saguaro Bloom, the rarest healing in the territory. Use it the way it was given: by staying."], "The Saguaro Stand")
+
+static func _phoenix_dawn_or_join(gs) -> Dictionary:
+	# The Dawn Phoenix NPC on the mesa top is the single caller for both
+	# beats (review item 8): the dawn meeting before the Champion, and
+	# the joining — on its decided terms — after.
+	if bool(gs.flag("champion_done", false)) and bool(gs.flag("phoenix_kept_up", false)) and not bool(gs.flag("phoenix_joined", false)):
+		return _phoenix_join(gs)
+	return _phoenix_dawn(gs)
 
 static func _phoenix_dawn(gs) -> Dictionary:
 	gs.set_flag("met_phoenix")
@@ -225,7 +261,9 @@ static func coyote_conditions(gs) -> Dictionary:
 		return {"ok": false, "why": "Vesper sleeps its ordinary sleep. The Coyote answers only on post-game eclipse nights."}
 	if gs.area not in ["vesper", "vesper_flats"] and not bool(gs.flag("in_vesper", false)):
 		return {"ok": false, "why": "The Coyote answers at Vesper Flats, and nowhere else."}
-	var day := int(gs.time_min / 1440)
+	# Day count lives in GS.day now (time_min is time-of-day only); the
+	# time_min/1440 term keeps legacy raw-minute states working.
+	var day := int(gs.day) + int(gs.time_min / 1440)
 	var minute := int(gs.time_min % 1440)
 	var night := minute >= 1140 or minute < 300
 	if day % 7 != 6 or not night:
@@ -249,6 +287,9 @@ static func coyote_leave_at_dawn(gs) -> bool:
 
 # ------------------------------------------------------------- post-game
 static func _champion_resolution(gs) -> Dictionary:
+	if bool(gs.flag("champion_resolution_done", false)):
+		return _done([], "The High Noon Grounds") # resolution runs exactly once
+	gs.set_flag("champion_resolution_done")
 	var lines := [
 		"Below the high ring, Sage is waiting with the station's second litter, bred from her own lines: the starter youngsters you did not choose, grown old enough to walk far with somebody.",
 		"One comes with you now. The second comes when your own starter reaches its final stage, the way these things have always been earned: by walking."]
@@ -320,7 +361,15 @@ static func on_battle_won(gs) -> Array:
 			lines.append_array(_credits(gs)["lines"])
 	if kind == "rival":
 		gs.set_flag(id + "_done")
+		# The world's rematch gate reads rival<n>_done; it is set HERE,
+		# on the win, never before the fight (review item 16 — a loss
+		# used to close the rematch forever).
+		if id.begins_with("sadie"):
+			gs.set_flag("rival" + id.trim_prefix("sadie") + "_done")
 		if id == "sadie1": gs.set_flag("sadie_met")
+	if kind == "trainer":
+		# Route trainers are one-time fights (review item 19 wiring).
+		gs.set_flag("trainer_" + id + "_done")
 	if kind == "gang":
 		gs.set_flag("beat_" + id + "_done")
 	var litter := check_second_litter(gs)

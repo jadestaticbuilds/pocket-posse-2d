@@ -43,7 +43,8 @@ var tint: CanvasModulate
 var hud_label: Label
 var lamp: PointLight2D
 var pending_action: Dictionary = {}
-var tapped_tiles: Array = []
+var pending_tutor := "" # tutor to open after a dialogue closes (Sage/Alba)
+var service_open := false
 var storm_phase := "fair" # fair | warning | storm (Storm Plains cycle)
 var storm_timer := 0.0
 var step_counter := 0
@@ -62,9 +63,16 @@ var buildings := [
 ]
 
 func _ready() -> void:
-	rng.seed = 987654
+	# The world RNG is GS's shared generator, seeded once per session.
+	# The old code reseeded it to a fixed 987654 on EVERY scene entry,
+	# replaying the same encounter sequence after every battle (item 5).
+	rng = GS.rng
+	add_to_group("world")
 	_add_inputs()
 	_determine_area()
+	# Arriving anywhere that is not the Preserve ends a Preserve visit:
+	# the two-catch count resets when the player LEAVES (item 17).
+	Services.preserve_maybe_reset(GS)
 	_build_solids()
 	_build_world()
 	_build_player()
@@ -240,10 +248,22 @@ func _resolve_label_overlaps() -> void:
 		if absf(dy) <= 112.0:
 			steps.append(Vector2(-170, dy))
 			steps.append(Vector2(170, dy))
+	# Extended search: the fixed step list above can run out in a crowd.
+	# Keep staggering further (down, then up, then wider) until a free
+	# spot is found — the old last-resort +448 was placed UNCHECKED and
+	# could still overlap, and nothing clamped labels to the area
+	# (review item 31).
+	for k in range(9, 41):
+		steps.append(Vector2(0, 56.0 * k))
+		steps.append(Vector2(0, -56.0 * k))
+		if k <= 16:
+			steps.append(Vector2(-170.0 * (k - 7), 56.0 * k))
+			steps.append(Vector2(170.0 * (k - 7), 56.0 * k))
 	var placed: Array[Rect2] = []
 	for l in labels:
 		var base := l.position
-		var chosen := base + Vector2(0, 448) # last resort: below everything tried
+		var chosen := base
+		var found := false
 		for off in steps:
 			var r := Rect2(base + off, l.size).grow(3.0)
 			var hit := false
@@ -253,7 +273,12 @@ func _resolve_label_overlaps() -> void:
 					break
 			if not hit:
 				chosen = base + off
+				found = true
 				break
+		if not found: chosen = base + Vector2(0, 448)
+		# Every label, the fallback included, is clamped into the area.
+		chosen.x = clampf(chosen.x, 0.0, maxf(0.0, cur_cols * TILE - l.size.x))
+		chosen.y = clampf(chosen.y, 0.0, maxf(0.0, cur_rows * TILE - l.size.y))
 		l.position = chosen
 		placed.append(Rect2(chosen, l.size).grow(3.0))
 
@@ -303,6 +328,7 @@ func _build_npcs() -> void:
 		{"name":"Amos Callahan","tile":Vector2i(2,33),"kind":"gen","shirt":Color(0.42,0.36,0.26),"def":{"name":"Amos Callahan","tile":Vector2i(2,33),"shirt":Color(0.42,0.36,0.26),"lines":["Amos Callahan, Critter Ranch, just west through the gap. Pond pen, shade pen, burrow field. Walk over with me."],"action":{"type":"ranch"}}},
 		{"name":"Ruth Callahan","tile":Vector2i(2,35),"kind":"gen","shirt":Color(0.55,0.35,0.30),"def":{"name":"Ruth Callahan","tile":Vector2i(2,35),"shirt":Color(0.55,0.35,0.30),"lines":["Ruth Callahan. I keep the field book of every critter ever left at the ranch. Amos keeps the pens. Fifty-one years, and we finish each other's counts."],"action":{"type":"ranch"}}},
 		{"name":"Depot Agent","tile":Vector2i(22,21),"kind":"gen","shirt":Color(0.35,0.32,0.45),"def":{"name":"Depot Agent","tile":Vector2i(22,21),"shirt":Color(0.35,0.32,0.45),"lines":["Stage stop for now, till the railroad builds west. The railroad office keeps the station list and the tickets."],"action":{"type":"railroad"}}},
+		{"name":"Ranch Hand June","tile":Vector2i(17,12),"kind":"gen","shirt":Color(0.50,0.44,0.30),"def":{"name":"Ranch Hand June","tile":Vector2i(17,12),"shirt":Color(0.50,0.44,0.30),"lines":["June walks this grass every day and races anybody coming the other way."],"action":{"type":"trainer","id":"route1_hand"}}},
 	]
 	for d in extra:
 		var node := PersonDrawer.new()
@@ -376,38 +402,118 @@ func _next_dialogue_line() -> void:
 		dialogue_label.text = dialogue_queue.pop_front()
 
 # ---------------------------------------------------------------- interaction
-func facing_tile() -> Vector2i:
-	var t := tile_at(player.position + Vector2(0,-8))
+func facing_dir_vec() -> Vector2:
 	match player_dir:
-		"down": t.y += 1
-		"up": t.y -= 1
-		"left": t.x -= 1
-		"right": t.x += 1
-	return t
+		"down": return Vector2(0, 1)
+		"up": return Vector2(0, -1)
+		"left": return Vector2(-1, 0)
+		"right": return Vector2(1, 0)
+	return Vector2.ZERO
+
+# The point interaction actually reaches for: half a tile in front
+# of the feet. facing_tile() used to step a FULL tile from
+# position + (0,-8). The player position is the feet point, and
+# collision stops the feet at the edge of whatever they walked
+# into — inside the target's tile band for a 32px NPC rect, in the
+# next tile for a building — so the extra step overshot one tile
+# PAST the target whenever the player hugged it (the natural way
+# to talk or open a door): Sage from the north read the station's
+# tile, Sage from the east read the tile beyond her, a hugged door
+# read the tile two rows up. try_interact then matched nothing
+# and fell through to the placeholder line, and whether it worked
+# at all depended on which pixel of the last step the feet
+# stopped on. The Gate A QA driver masked it by standing a full
+# tile back and reading the real facing_tile() to dance around
+# the overshoot; a player can't see the facing tile. A point
+# probe lands in the target's tile from every HUG approach, at
+# every stop phase — but only from hug range: it cannot reach
+# across the tile in between when the player stops a step early.
+# That gap is what the far tier below is for; the two tiers
+# together cover hug and one-tile-short, nearest first.
+# (Cold-start gate: game/qa_coldstart.tscn.)
+func facing_probe() -> Vector2:
+	return player.position + facing_dir_vec() * 26.0
+
+func facing_tile() -> Vector2i:
+	return tile_at(facing_probe())
+
+# Far tier: a full tile's reach plus a step. Consulted ONLY when
+# the near probe matched nothing (see try_interact). The 26px
+# near probe alone left a dead zone: a player who stops anywhere
+# in the far half of the tile in front of a target — the natural
+# result of a short key tap, or of an open-loop hold on a slow
+# clock — pressed talk and got the placeholder line from every
+# NPC and door (the Dec 27 live-check failure, reproduced by the
+# cold-start gate's full-tile-short legs). A full-tile probe
+# covers every stop position inside the facing tile.
+func facing_probe_far() -> Vector2:
+	return player.position + facing_dir_vec() * (TILE + 2.0)
+
+func facing_tile_far() -> Vector2i:
+	return tile_at(facing_probe_far())
 
 func try_interact() -> void:
-	var ft := facing_tile()
+	# Nearest match wins: the near tier runs first, so hugging a
+	# target can never overshoot to whatever stands behind it (the
+	# original full-tile bug); the far tier only fires when the
+	# near probe found nothing at all, i.e. the player stopped a
+	# step early. A target BEYOND an adjacent NPC is two tiles
+	# away and out of the far probe's reach, so it cannot win
+	# over the adjacent one.
+	if _interact_at(facing_tile(), facing_probe()): return
+	if _interact_at(facing_tile_far(), facing_probe_far()): return
+	show_dialogue("", ["Nothing much here. Just good country."])
+
+# One interaction tier against a facing tile + reach point.
+# Returns true when something matched and handled the press.
+func _interact_at(ft: Vector2i, probe: Vector2) -> bool:
 	# bank casting: facing a marked bank/landing tile (or Sage's Pond itself)
 	if _bank_tiles().has(ft) or (current_area == "home_valley" and Rect2i(35,39,5,5).has_point(ft)):
 		roll_casting()
-		return
+		return true
 	# tapping the tank: facing a tank / dead cottonwood / hollow post
 	if _tap_tiles().has(ft):
 		roll_tap(ft)
-		return
+		return true
 	for n in npcs:
-		if Vector2i(n["tile"]) == ft or tile_at(n["node"].position) == ft:
+		var nt: Vector2 = n["node"].position
+		# Tile match, or the reach point inside the NPC's own solid
+		# (grown a little for corner approaches, where the feet stop
+		# a few pixels outside the NPC's tile column/row).
+		if Vector2i(n["tile"]) == ft or tile_at(n["node"].position) == ft or Rect2(nt.x - 16, nt.y - 30, 32, 32).grow(10.0).has_point(probe):
 			if n.has("def"): talk_generic(n["def"], n["name"])
 			else: talk_to(n["kind"], n["name"])
-			return
-	# doors: tile just inside building bottom edge
+			return true
+	# doors: tile just inside building bottom edge, or the reach
+	# point inside the door's DRAWN rect (grown a little, the same
+	# treatment NPCs get above) — a drawn door is centred on the
+	# building's centre line and can straddle a tile boundary, so
+	# the tile match alone misses a player facing its other half.
 	for b in _active_buildings():
 		var r: Rect2i = b["rect"]
 		var door := Vector2i(r.position.x + r.size.x/2, r.position.y + r.size.y)
-		if ft == door or ft == door + Vector2i(0,-1):
+		if ft == door or ft == door + Vector2i(0,-1) or _door_drawn_rect(b).grow(10.0).has_point(probe):
 			enter_building(b)
-			return
-	show_dialogue("", ["Nothing much here. Just good country."])
+			return true
+	return false
+
+# The rect a building's door is actually drawn in, world pixels.
+# BuildingDrawer draws the door at local Rect2(w/2 - 17, h - 62,
+# 34, 62) from a node placed at the building tile rect's origin,
+# so the door centres on the building's centre line — for an
+# even-width building that line IS a tile boundary. The Field
+# Station's door spans x 847-881 across tiles 17/18 while the
+# tile match only names column 18: a player hugging the wall in
+# front of the door's left half (feet x 847-863, tile 17) looked
+# straight at the door and got the placeholder line (Dec 27,
+# 2026, verified on the live build; cold-start gate leg
+# station_door_left_half_hug_offers_starter).
+func _door_drawn_rect(b: Dictionary) -> Rect2:
+	var r: Rect2i = b["rect"]
+	var w := r.size.x * float(TILE)
+	var h := r.size.y * float(TILE)
+	var origin := Vector2(r.position.x * TILE, r.position.y * TILE)
+	return Rect2(origin + Vector2(w / 2 - 17, h - 62), Vector2(34, 62))
 
 func enter_building(b:Dictionary) -> void:
 	if b.has("interior"):
@@ -435,18 +541,25 @@ func talk_to(kind:String, who:String) -> void:
 					"Embercalf, fire on its tail. Puddlehound, rain in its crest. Bramblekit, leaf and thorn. Pick the one you'll walk far with."],
 					"open_starter_pick")
 			else:
-				show_dialogue(who, ["How's that %s of yours coming along? Walk far, write it down, and come tell me what the country taught you." % GameData.SPECIES[GS.starter_choice]["name"]])
+				# Sage is the move relearner (TYPES_AND_MOVES tutor
+				# rules): after the starter talk, her menu opens (item 11).
+				pending_tutor = "sage"
+				show_dialogue(who, ["How's that %s of yours coming along? Walk far, write it down, and come tell me what the country taught you." % GameData.SPECIES[GS.starter_choice]["name"],
+					"And if one of your posse has forgotten a move it once knew, my field book keeps them all. Let us look."], "open_pending_tutor")
 		"ma":
 			show_dialogue(who, ["Howdy, hon. Sit a minute. Soup's on, and a rested posse walks twice as far.","Your critters look brighter already. Off you go now, and mind the tall grass."], "heal_party_quiet")
 		"nettie":
 			show_dialogue(who, ["Welcome to the Rest House, traveller. Beds are made, soup's on, and the jade lantern stays lit for whoever's still out on the road.","There. Every critter rested, fed, and cured of whatever the road gave them. No charge. There never is."], "nettie_after")
 		"store":
-			if GS.orbs <= 0 and GS.starter_choice != "":
-				show_dialogue(who, ["Snare Orbs? Got a glass case full of them, fresh off the wagon.","Tell you what: first five go on Sage's account. She vouched for you, and her word is good at this counter."], "give_orbs")
-			elif GS.orbs <= 0:
+			if GS.starter_choice == "":
 				show_dialogue(who, ["Snare Orbs are in the glass case there. Go see Professor Sage first, then come back and we'll fix you up."])
+			elif not bool(GS.flag("first_orbs_free", false)):
+				# The first five are on Sage's account, ONCE — gated on
+				# the same flag the shop system uses. The old Felix path
+				# handed out five more every time orbs hit zero (item 13).
+				show_dialogue(who, ["Snare Orbs? Got a glass case full of them, fresh off the wagon.","Tell you what: first five go on Sage's account. She vouched for you, and her word is good at this counter."], "give_orbs")
 			else:
-				show_dialogue(who, ["More Orbs? Next wagon brings them. What you've got will have to do the walking for now."])
+				show_dialogue(who, ["Counter's open, traveller. Orbs and tonics, same as everywhere the railroad reaches."], "open_home_shop")
 		"town1":
 			show_dialogue(who, ["I ferried half this valley across the river in my time. These days I mostly ferry gossip.","Route 1 north, through the gate. Mind the grass, it minds you back."])
 		"town2":
@@ -465,8 +578,10 @@ func heal_party_quiet() -> void:
 	if GS.qa_mode: GS.qa_log.append("HEALED party_size=%d" % GS.party.size())
 
 func give_orbs() -> void:
-	GS.orbs += 5
-	GS.save_game()
+	Services.shop_first_visit(GS) # flag-gated grant of the first 5, once
+
+func open_home_shop() -> void:
+	GS.open_shop("home_valley")
 
 func open_starter_pick() -> void:
 	mode = "starter"
@@ -531,7 +646,11 @@ func do_save() -> void:
 	close_menu()
 	show_dialogue("", ["Saved. The field book remembers."])
 func go_title() -> void:
-	GS.player_pos = player.position
+	# Save before leaving: TITLE used to discard all unsaved progress
+	# without a word (review item 22). Save-then-title, always.
+	GS.player_pos = player.position; GS.area = current_area
+	GS.player_facing = player_dir
+	GS.save_game()
 	get_tree().change_scene_to_file("res://game/title.tscn")
 func open_party() -> void:
 	mode = "party"; menu_panel.visible=false; party_panel.visible=true
@@ -575,6 +694,14 @@ func _unhandled_input(event:InputEvent) -> void:
 
 func _physics_process(delta:float) -> void:
 	gate_msg_cooldown = maxf(0.0, gate_msg_cooldown - delta)
+	# Keep GameState's position continuously current, so ANY battle —
+	# wild, trainer, boss, chain — returns the player to the exact
+	# spot the fight started (review item 21; _begin_battle used to
+	# leave player_pos at whatever the last save/travel set).
+	if player:
+		GS.player_pos = player.position
+		GS.area = current_area
+		GS.player_facing = player_dir
 	if mode != "play":
 		player_moving = false
 		return
@@ -634,7 +761,7 @@ func _physics_process(delta:float) -> void:
 		pd.set_kind("player", player_dir, false, 0.0)
 	camera.position = player.position
 
-func start_encounter(forced_species:String="", table_id:int=1, forced_level:int=0) -> void:
+func start_encounter(forced_species:String="", table_id:int=1, forced_level:int=0, context:String="") -> void:
 	var sp := forced_species
 	var lvl := forced_level
 	if sp == "":
@@ -645,6 +772,14 @@ func start_encounter(forced_species:String="", table_id:int=1, forced_level:int=
 	var foe := GS.new_member(sp, lvl)
 	GS.battle_enemy = foe
 	GS.battle_kind = "wild"
+	# Battle context for the catch modifiers and the Dustblind
+	# wet-clear (items 27/29): wading and pond-edge fights are "water".
+	if context == "":
+		var pt := tile_at(player.position)
+		for w in area_spec.get("waters", []):
+			if bool(w.get("wading", false)) and (w["rect"] as Rect2i).has_point(pt): context = "water"
+		if context == "" and current_area == "home_valley" and zone_at(pt).get("table", 0) == 2: context = "water"
+	GS.battle_context = context
 	GS.player_pos = player.position
 	GS.player_facing = player_dir
 	GS.area = current_area
@@ -765,12 +900,26 @@ func zone_at(t: Vector2i) -> Dictionary:
 	return {}
 
 func check_triggers(t: Vector2i, prev: Vector2i) -> bool:
-	if current_area == "home_valley": return false
+	if current_area == "home_valley":
+		# THE road out (review item 1): Route 1 runs to the map's north
+		# edge, and the Old Stage Road begins there. This branch used to
+		# return false unconditionally, sealing the whole game inside
+		# Home Valley. Arrival from the Stage Road lands at (19,2) —
+		# one tile south, so it cannot bounce straight back.
+		if t == Vector2i(19, 1) or t == Vector2i(20, 1):
+			travel_to("old_stage_road", Vector2i(t.x, 27))
+			return true
+		return false
 	for trig in area_spec.get("triggers", []):
 		if Vector2i(trig["tile"]) != t: continue
 		var blocked := ""
 		if trig.has("req_badge") and not GS.has_badge(String(trig["req_badge"])): blocked = "badge"
 		if trig.has("req_flag") and not bool(GS.flag(String(trig["req_flag"]))): blocked = "flag"
+		if blocked == "" and String(trig["to"]) == current_area:
+			# A same-area gate whose requirements are MET (the Preserve
+			# canyon mouth, once registered) is a doorway, not a
+			# teleporter: walk straight through (review item 17).
+			return false
 		if blocked != "":
 			if prev.x >= 0:
 				player.position = Vector2(prev.x * TILE + 24, prev.y * TILE + 40)
@@ -833,14 +982,16 @@ func roll_casting() -> void:
 	if roll.is_empty():
 		show_dialogue("", ["You cast a tin lure. It glitters, sinks, and nothing takes it."])
 	else:
-		start_encounter(roll[0], tbl, roll[1])
+		start_encounter(roll[0], tbl, roll[1], "casting")
 
 func roll_tap(ft: Vector2i) -> void:
 	var key := "%s:%d,%d" % [current_area, ft.x, ft.y]
-	if tapped_tiles.has(key):
+	# Taps live in GameState: the world scene reloads constantly, and a
+	# scene-local list forgot every tap on each reload (item 32).
+	if GS.tapped_tiles.has(key):
 		show_dialogue("", ["You already knocked that one. Only dust now."])
 		return
-	tapped_tiles.append(key)
+	GS.tapped_tiles.append(key)
 	var zid := zone_at(tile_at(player.position))
 	if not zid.has("table"):
 		show_dialogue("", ["You knock. A hollow sound, and dust. Nothing falls out but dust."])
@@ -862,7 +1013,7 @@ func roll_tap(ft: Vector2i) -> void:
 	for row in pool:
 		acc += int(row[4])
 		if roll <= acc:
-			start_encounter(String(row[0]), int(zid["table"]), rng.randi_range(int(row[2]), int(row[3])))
+			start_encounter(String(row[0]), int(zid["table"]), rng.randi_range(int(row[2]), int(row[3])), "tap")
 			return
 
 # ---- generic NPC dispatch (GS trigger stubs) ----
@@ -873,9 +1024,23 @@ func talk_generic(def: Dictionary, who: String) -> void:
 	if atype == "boss":
 		var badge := String(action.get("badge", ""))
 		if badge != "" and GS.has_badge(badge):
+			# Beaten bosses stay beaten (no re-fights, no repeat rewards).
+			if action.has("tutor"):
+				# Alba teaches in her courtyard once her badge is won.
+				pending_tutor = String(action["tutor"])
+				show_dialogue(who, action.get("post", lines), "open_pending_tutor")
+			else:
+				show_dialogue(who, action.get("post", lines))
+			return
+		if action.has("done_flag") and bool(GS.flag(String(action["done_flag"]))):
 			show_dialogue(who, action.get("post", lines)); return
 		if action.has("req_flag") and not bool(GS.flag(String(action["req_flag"]))):
-			show_dialogue(who, ["The gate first, traveller. Register with the Gate Warden, then we talk."]); return
+			show_dialogue(who, action.get("req_lines", ["The gate first, traveller. Register with the Gate Warden, then we talk."])); return
+	if atype == "trainer":
+		# Route trainers fight once; after that, talk is talk (item 19).
+		if bool(GS.flag("trainer_" + String(action.get("id", "")) + "_done", false)):
+			var t := Trainers.get_trainer(String(action.get("id", "")))
+			show_dialogue(who, t.get("win", lines)); return
 	if atype == "rival":
 		if action.has("req_badge") and not GS.has_badge(String(action["req_badge"])):
 			show_dialogue(who, lines); return
@@ -891,25 +1056,46 @@ func do_pending_action() -> void:
 	pending_action = {}
 	match String(a.get("type", "")):
 		"boss": GS.start_boss_battle(String(a["id"]))
+		"trainer": GS.start_trainer_battle(String(a["id"]))
 		"rival":
-			if a.has("done_flag"): GS.set_flag(String(a["done_flag"]), true)
+			# done_flag is set by Story.on_battle_won, on the WIN only.
+			# Setting it here, before the fight, closed the rematch
+			# forever after a loss (review item 16).
 			GS.start_rival(int(a["n"]))
-		"story": GS.start_story(String(a["id"]))
+		"story":
+			if String(a["id"]) == "gang2_powder" and bool(GS.flag("gang2_done", false)):
+				# Pete's story is told; from then on he is the Assay
+				# Office tutor of the design's tutor rules (item 11).
+				GS.open_tutor("pete")
+			else:
+				GS.start_story(String(a["id"]))
 		"legendary": GS.start_legendary(String(a["id"]))
 		"shop":
-			if a.has("story") and (not a.has("req_badge") or GS.has_badge(String(a["req_badge"]))):
-				GS.start_story(String(a["story"]))
-			GS.open_shop(String(a.get("town", "")))
+			if a.has("story") and (not a.has("req_badge") or GS.has_badge(String(a["req_badge"]))) and not bool(GS.flag("gang1_done", false)):
+				# The gang-1 beat plays as dialogue FIRST; the shop
+				# opens only after it closes. The old code fired both
+				# in the same tick and the shop panel ate the story
+				# (review item 14).
+				var town := String(a.get("town", ""))
+				var beat: Dictionary = Story.begin(GS, String(a["story"]))
+				Services.show_dialogue(GS, beat.get("who",""), beat.get("lines",[]), [], func(): GS.open_shop(town))
+			else:
+				GS.open_shop(String(a.get("town", "")))
 		"tutor": GS.open_tutor(String(a["id"]))
 		"trade": GS.open_trade()
 		"railroad": GS.open_railroad()
 		"heal":
 			heal_party_quiet()
-			if a.has("story") and a.has("req_badge") and GS.has_badge(String(a["req_badge"])):
+			if a.has("story") and a.has("req_badge") and GS.has_badge(String(a["req_badge"])) and not bool(GS.flag("gang5_done", false)) and not bool(GS.flag("gang5_started", false)):
+				# The gang takes the hotel exactly once (item 2b): the
+				# story plays INSTEAD of the rest menu, never under it,
+				# and a later heal is just a heal.
 				GS.start_story(String(a["story"]))
-			open_rest_menu()
+			else:
+				open_rest_menu()
 		"gate": GS.set_flag(String(a["flag"]), true)
 		"ranch": travel_to("critter_ranch", Vector2i(15, 18))
+		"ranch_box": Services.open_ranch_box(GS)
 
 func open_rest_menu() -> void:
 	mode = "menu"; menu_panel.visible = true
@@ -928,16 +1114,37 @@ func open_rest_menu() -> void:
 	if first_btn: first_btn.call_deferred("grab_focus")
 
 func rest_until_morning() -> void:
+	# Resting until morning means the NEXT 6am: if it is already past,
+	# a day passes in the sleeping (review item 9 — the day counter
+	# must be able to reach the Coyote's seventh night).
+	if GS.time_min >= 360: GS.day += 1
 	GS.time_min = 360
 	GS.heal_all()
 	close_menu()
 	show_dialogue("", ["You rested until morning. First light, soup, and the road again."])
 
 func rest_until_evening() -> void:
+	if GS.time_min >= 1080: GS.day += 1
 	GS.time_min = 1080
 	GS.heal_all()
 	close_menu()
 	show_dialogue("", ["You rested until evening. The vesper hour, and the lamps coming on."])
+
+func set_service_open(open: bool) -> void:
+	# Called by Services when an overlay (shop/tutor/railroad/dialogue)
+	# opens or closes: the player must not walk or trigger encounters
+	# behind it (review item 20).
+	service_open = open
+	if open:
+		if mode == "play": mode = "service"
+	elif mode == "service":
+		mode = "play"
+
+func open_pending_tutor() -> void:
+	if pending_tutor != "":
+		var t := pending_tutor
+		pending_tutor = ""
+		GS.open_tutor(t)
 
 # ---- tint, lamp, HUD, clock ----
 var time_acc := 0.0
@@ -980,10 +1187,11 @@ func _tint_for_time() -> Color:
 
 func _process(delta: float) -> void:
 	# Day/night clock: 1 game-minute per real second of walking around.
+	# advance_minutes wraps the clock AND advances GS.day (item 9).
 	time_acc += delta
 	while time_acc >= 1.0:
 		time_acc -= 1.0
-		GS.time_min = (GS.time_min + 1) % 1440
+		GS.advance_minutes(1)
 	if current_area == "storm_plains":
 		storm_timer += delta
 		var cyc := fmod(storm_timer, 150.0)
