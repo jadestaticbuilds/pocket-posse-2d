@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://ppqa1mapin27"]
+
+[ext_resource type="Script" path="res://game/qa_map_input_boot.gd" id="1"]
+
+[node name="QaMapInput" type="Node"]
+script = ExtResource("1")

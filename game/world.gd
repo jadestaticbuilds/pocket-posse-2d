@@ -50,6 +50,10 @@ var storm_timer := 0.0
 var step_counter := 0
 const EncData = preload("res://game/encounters.gd")
 const AreaData = preload("res://game/areas.gd")
+const MapDataScr = preload("res://game/map_data.gd")
+const MapViewScr = preload("res://game/map_view.gd")
+var map_panel # MapView (untyped: called dynamically, like the QA drivers)
+var map_close_btn: Button
 const BOSS_BADGE := {"ross":"brand","tobe":"weir","ines":"warden","brandt":"headframe","sel":"terrace","alba":"vesper","bea":"windmill","frankie":"rodeo"}
 
 # buildings: name, tile rect, wall color, roof color, door tile, label
@@ -108,6 +112,7 @@ func _add_inputs() -> void:
 	_add("move_up",[KEY_W,KEY_UP]); _add("move_down",[KEY_S,KEY_DOWN])
 	_add("interact",[KEY_Z,KEY_E,KEY_SPACE,KEY_ENTER])
 	_add("game_menu",[KEY_ESCAPE,KEY_X,KEY_M])
+	_add("map_open",[KEY_M])
 func _add(a:StringName, codes:Array)->void:
 	if not InputMap.has_action(a): InputMap.add_action(a)
 	for c in codes:
@@ -382,6 +387,21 @@ func _build_ui() -> void:
 	starter_panel.set_anchors_preset(Control.PRESET_CENTER)
 	starter_panel.offset_left=-430; starter_panel.offset_right=430; starter_panel.offset_top=-250; starter_panel.offset_bottom=250
 	starter_panel.visible=false; ui_layer.add_child(starter_panel)
+	# The MAP panel (Dec 27, 2026): full-screen schematic, drawn by
+	# MapView from the real geography data. Its Close button exists
+	# for pointer/touch players; keyboard players close with M/X/Esc.
+	map_panel = MapViewScr.new()
+	map_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	map_panel.visible = false
+	ui_layer.add_child(map_panel)
+	map_close_btn = Button.new()
+	map_close_btn.text = "Close"
+	map_close_btn.add_theme_font_size_override("font_size", 20)
+	map_close_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	map_close_btn.offset_left = -150; map_close_btn.offset_right = -24
+	map_close_btn.offset_top = -58; map_close_btn.offset_bottom = -18
+	map_close_btn.pressed.connect(close_map)
+	map_panel.add_child(map_close_btn)
 
 func show_dialogue(who:String, lines:Array, callback:String="") -> void:
 	get_viewport().gui_release_focus() # Z/Enter must advance dialogue, not a stale button
@@ -631,7 +651,7 @@ func open_menu() -> void:
 	var info := Label.new(); info.text = "Snare Orbs: %d\nRanch overflow: %d" % [GS.orbs, GS.ranch_count]
 	info.add_theme_color_override("font_color", Color(0.2,0.12,0.05)); vb.add_child(info)
 	var first_btn: Button = null
-	for pair in [["PARTY","open_party"],["SAVE","do_save"],["TITLE","go_title"],["CLOSE","close_menu"]]:
+	for pair in [["PARTY","open_party"],["MAP","open_map"],["SAVE","do_save"],["TITLE","go_title"],["CLOSE","close_menu"]]:
 		var b := Button.new(); b.text = pair[0]; b.pressed.connect(Callable(self, pair[1])); vb.add_child(b)
 		if first_btn == null: first_btn = b
 	if first_btn: first_btn.call_deferred("grab_focus") # keyboard-only play
@@ -639,6 +659,27 @@ func close_menu() -> void:
 	menu_panel.visible=false; party_panel.visible=false
 	get_viewport().gui_release_focus()
 	if mode in ["menu","party"]: mode="play"
+# The map is a reference, not a place: opening or closing it changes
+# no game state — no clock advance (the clock freezes while it is
+# open, see _process), no encounter rolls (mode != "play" blocks
+# movement), no save writes.
+func open_map() -> void:
+	mode = "map"
+	menu_panel.visible = false
+	party_panel.visible = false
+	var resolved := MapDataScr.resolve(current_area)
+	var rel := Vector2(-1, -1) # indoors: parent town highlighted, no dot
+	if not bool(resolved["interior"]):
+		rel = MapDataScr.player_rel(tile_at(player.position), cur_cols, cur_rows)
+	map_panel.refresh(current_area, resolved, rel)
+	map_panel.visible = true
+	if hud_label: hud_label.visible = false # the panel is the whole screen while it is open
+	map_close_btn.call_deferred("grab_focus") # keyboard-only play
+func close_map() -> void:
+	if map_panel: map_panel.visible = false
+	if hud_label: hud_label.visible = true
+	get_viewport().gui_release_focus()
+	if mode == "map": mode = "play"
 func do_save() -> void:
 	GS.player_pos = player.position; GS.area = current_area
 	GS.player_facing = player_dir
@@ -688,9 +729,15 @@ func _unhandled_input(event:InputEvent) -> void:
 	if event.is_action_pressed("interact"):
 		if mode == "dialogue": _next_dialogue_line()
 		elif mode == "play": try_interact()
+	elif event.is_action_pressed("map_open"):
+		# M opens the map straight from the overworld (it is checked
+		# before game_menu, which also carries KEY_M for the pause).
+		if mode == "play": open_map()
+		elif mode == "map": close_map()
 	elif event.is_action_pressed("game_menu"):
 		if mode == "play": open_menu()
 		elif mode in ["menu","party"]: close_menu()
+		elif mode == "map": close_map()
 
 func _physics_process(delta:float) -> void:
 	gate_msg_cooldown = maxf(0.0, gate_msg_cooldown - delta)
@@ -795,6 +842,8 @@ func _determine_area() -> void:
 		var idx := args.find("--qa-shot")
 		if idx + 1 < args.size() and String(args[idx + 1]).begins_with("area:"):
 			want = String(args[idx + 1]).substr(5)
+		elif idx + 1 < args.size() and String(args[idx + 1]).begins_with("map:"):
+			want = String(args[idx + 1]).substr(4)
 	if "--dir-test" in args or "--spawn-test" in args or GS.qa_playthrough:
 		want = "home_valley"
 	var from_save := false
@@ -1188,11 +1237,14 @@ func _tint_for_time() -> Color:
 func _process(delta: float) -> void:
 	# Day/night clock: 1 game-minute per real second of walking around.
 	# advance_minutes wraps the clock AND advances GS.day (item 9).
-	time_acc += delta
-	while time_acc >= 1.0:
-		time_acc -= 1.0
-		GS.advance_minutes(1)
-	if current_area == "storm_plains":
+	# While the MAP is open the clock and the storm cycle freeze:
+	# consulting the map must not cost the player any time.
+	if mode != "map":
+		time_acc += delta
+		while time_acc >= 1.0:
+			time_acc -= 1.0
+			GS.advance_minutes(1)
+	if current_area == "storm_plains" and mode != "map":
 		storm_timer += delta
 		var cyc := fmod(storm_timer, 150.0)
 		var ph := "fair"
@@ -1223,6 +1275,20 @@ func screenshot(name:String) -> void:
 
 func run_qa_shot(shot:String) -> void:
 	await get_tree().process_frame
+	if shot.begins_with("map:"):
+		# Map screenshot for the record: the area was selected in
+		# _determine_area; open the real map panel over it.
+		await get_tree().create_timer(0.6).timeout
+		open_map()
+		await get_tree().create_timer(0.6).timeout
+		await get_tree().process_frame
+		await get_tree().process_frame
+		DirAccess.make_dir_recursive_absolute("res://qa")
+		var mimg := get_viewport().get_texture().get_image()
+		mimg.save_png("res://qa/map_%s.png" % current_area)
+		print("QA_MAP_SHOT ", current_area)
+		get_tree().quit()
+		return
 	if shot.begins_with("area:"):
 		await get_tree().create_timer(0.8).timeout
 		await screenshot("area_" + current_area)
