@@ -1,7 +1,7 @@
 // Pocket Posse 2D — split-file stitch worker.
 // The engine wasm is stored as numbered parts (GitHub's per-file upload cap);
 // this worker intercepts the engine's fetch and returns the stitched bytes.
-const PARTS = { "index.wasm": 3, "index.pck": 5 };
+const PARTS = { "index.wasm": 3, "index.pck": 13 };
 const TYPES = { "index.wasm": "application/wasm" };
 
 self.addEventListener("install", () => self.skipWaiting());
