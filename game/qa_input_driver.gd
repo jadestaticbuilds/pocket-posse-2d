@@ -1,5 +1,12 @@
 extends Node
 # QA (fix pass, gate A): the input-only playthrough driver.
+# Dec 30, 2026 (paper conversion G1): two harness hardenings after
+# the converted build exposed transition races under heavy rendering
+# — await_world() waits out the deferred scene-change window at
+# walk_to/talk_to entry (the scene is briefly null between areas),
+# and goto_area retries once with a step-off/step-on (area triggers
+# fire on tile entry; a battle can leave the player already standing
+# on the via tile). No leg or assertion changed.
 # Plays the real game end to end with synthetic input ONLY:
 # InputEventAction taps (interact / ui_accept / ui_down / game_menu)
 # and held movement actions (Input.action_press). It reads game
@@ -322,9 +329,23 @@ func bfs_path(target: Vector2i, avoid_triggers := true) -> Array:
 			if not queue.has(n): queue.append(n)
 	return []
 
+func await_world(max_ticks := 60 * 60) -> bool:
+	# Scene transitions (travel_to) free the old world a few physics
+	# ticks before the new one becomes current; under heavy rendering
+	# (llvmpipe + the paper drawers) that window widens enough that a
+	# walk_to starting inside it died on a null current_scene and the
+	# leg cascaded. Wait the window out, like settle() already does.
+	var spent := 0
+	while scene_kind() != "world" and spent < max_ticks:
+		await tick(5)
+		spent += 5
+	return scene_kind() == "world"
+
 func walk_to(target: Vector2i, max_frames := 60 * 90) -> bool:
 	# Walk tile by tile. Battles interrupt and are fought; area
 	# changes end the walk (the caller re-aims in the new area).
+	if not await await_world():
+		return false
 	var start_area: String = world().current_area
 	var spent := 0
 	var stuck := 0
@@ -483,6 +504,9 @@ func face_target(targets: Array) -> bool:
 	return targets.has(w.facing_tile())
 
 func talk_to(npc_name: String, choice_text := "") -> bool:
+	if not await await_world():
+		note("talk_to: no world scene for " + npc_name)
+		return false
 	var w = world()
 	var nt := npc_tile(npc_name)
 	if nt.x < 0:
@@ -588,14 +612,29 @@ func _party_has(sp: String) -> bool:
 	return false
 
 func goto_area(area: String, via_tile: Vector2i) -> bool:
-	var ok := await walk_to(via_tile, 60 * 120)
-	await tick(10)
-	if scene_kind() == "battle": await drive_battle()
-	await settle()
-	var now: String = world().current_area if scene_kind() == "world" else scene_kind()
-	if now != area:
-		note("goto_area wanted %s, in %s" % [area, now])
-	return now == area
+	# Two attempts: area triggers fire on tile ENTRY, so if a battle
+	# or a scene-change window left the player already standing on
+	# the via tile, the first walk ends without an entry event and
+	# no transition fires. A human steps off and back on; the retry
+	# does exactly that (and also absorbs a transition-window abort
+	# of the first walk).
+	for attempt in 2:
+		var ok := await walk_to(via_tile, 60 * 120)
+		await tick(10)
+		if scene_kind() == "battle": await drive_battle()
+		await settle()
+		var now: String = world().current_area if scene_kind() == "world" else scene_kind()
+		if now == area:
+			return true
+		if attempt == 0:
+			note("goto_area retry %s, in %s" % [area, now])
+			if scene_kind() == "world" and player_tile() == via_tile:
+				for nb in [via_tile + Vector2i(0, 1), via_tile + Vector2i(0, -1), via_tile + Vector2i(1, 0), via_tile + Vector2i(-1, 0)]:
+					if await walk_to(nb, 60 * 10):
+						break
+		else:
+			note("goto_area wanted %s, in %s" % [area, now])
+	return false
 
 func boss_leg(leg_name: String, npc: String, badge: String) -> void:
 	var before := GS.badges.size()

@@ -17,6 +17,8 @@ extends Control
 class_name MapView
 
 const MapDataScr = preload("res://game/map_data.gd")
+const PK = preload("res://game/paper_kit.gd") # Paper conversion toolkit
+const PaperGrainShader = preload("res://game/paper_grain.gdshader")
 
 const BASE_FONT := 26
 const MIN_FONT := 20
@@ -37,6 +39,18 @@ var current_full_name := ""
 var inside_name := ""
 var player_rel := Vector2(-1, -1) # x < 0: no dot (player indoors)
 var label_sizes: Dictionary = {}
+
+# Paper conversion: the same faint screen-space grain overlay the
+# world uses (shared paper_grain shader, strength 0.12), as a
+# mouse-transparent child so it sits over the panel drawing.
+func _ready() -> void:
+	var rect := ColorRect.new()
+	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var m := ShaderMaterial.new()
+	m.shader = PaperGrainShader
+	rect.material = m
+	add_child(rect)
 var shrunk_labels: Array = []
 
 # Called by world.open_map(). Recomputes the (cheap) layout and the
@@ -104,6 +118,11 @@ func _draw() -> void:
 	# panel
 	draw_rect(Rect2(Vector2.ZERO, size), PANEL_BG)
 	draw_rect(Rect2(Vector2(6, 6), size - Vector2(12, 12)), Color(0.45, 0.33, 0.18), false, 3.0)
+	# deckled cream sheet edges just inside the panel rim
+	var dw := 15.0
+	var dstrips := [Rect2(0, 0, size.x, dw), Rect2(0, size.y - dw, size.x, dw), Rect2(0, 0, dw, size.y), Rect2(size.x - dw, 0, dw, size.y)]
+	for di in dstrips.size():
+		draw_colored_polygon(PK.torn_points(dstrips[di], 42000 + di, 3.0, 46.0), Color(PK.CREAM_LIGHT, 0.55))
 	# title + close hint
 	draw_string(font, Vector2(0, 52), "MAP OF THE VALLEY", HORIZONTAL_ALIGNMENT_CENTER, size.x, 34, CREAM)
 	var hint := "M / X / Esc — close"
@@ -121,7 +140,7 @@ func _draw() -> void:
 		var fill: Color = spec.get("ground", Color(0.74, 0.62, 0.40))
 		var is_cur: bool = id == current_box
 		if is_cur: fill = Color(0.98, 0.72, 0.30)
-		draw_rect(r, fill)
+		draw_colored_polygon(PK.torn_points(r, 43000 + int(abs(id.hash()) % 10000), 2.0, 26.0), fill)
 		draw_rect(r, GOLD if is_cur else Color(0.30, 0.20, 0.10), false, 4.0 if is_cur else 2.0)
 		# exit ticks: small cream marks on the edges where this
 		# area's exit triggers sit along its boundary

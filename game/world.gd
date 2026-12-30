@@ -19,6 +19,7 @@ var drawer: Node2D
 var npcs: Array = [] # {node, name, tile:Vector2i, kind}
 var solids: Array[Rect2] = [] # pixel rects
 var grass_tiles: Array[Vector2i] = []
+var grass_patches: Array = [] # patch rects, for the paper ground drawer
 var last_tile := Vector2i(-1, -1)
 var ui_layer: CanvasLayer
 var dialogue_panel: PanelContainer
@@ -33,6 +34,9 @@ var mode := "play" # play, dialogue, menu, party, starter
 var test_drive := Vector2.ZERO
 var test_mode := false
 var gate_msg_cooldown := 0.0
+# Paper conversion (Dec 30, 2026)
+var player_lift := 0.0
+var anim_t := 0.0
 
 # --- Full-game world system (W1) ---
 var current_area := "home_valley"
@@ -52,6 +56,8 @@ const EncData = preload("res://game/encounters.gd")
 const AreaData = preload("res://game/areas.gd")
 const MapDataScr = preload("res://game/map_data.gd")
 const MapViewScr = preload("res://game/map_view.gd")
+const PK = preload("res://game/paper_kit.gd") # Paper Storybook conversion toolkit
+const PaperGrainShader = preload("res://game/paper_grain.gdshader")
 var map_panel # MapView (untyped: called dynamically, like the QA drivers)
 var map_close_btn: Button
 const BOSS_BADGE := {"ross":"brand","tobe":"weir","ines":"warden","brandt":"headframe","sel":"terrace","alba":"vesper","bea":"windmill","frankie":"rodeo"}
@@ -165,6 +171,7 @@ func _build_world() -> void:
 		return
 	# tall grass patches on Route 1
 	var patches := [Rect2i(4,4,8,5), Rect2i(16,3,9,5), Rect2i(28,5,8,6), Rect2i(6,13,7,5), Rect2i(24,12,6,4), Rect2i(15,17,10,4)]
+	grass_patches = patches
 	for p in patches:
 		for y in range(p.position.y, p.position.y+p.size.y):
 			for x in range(p.position.x, p.position.x+p.size.x):
@@ -347,6 +354,7 @@ func _build_npcs() -> void:
 		add_child(lbl)
 		npcs.append({"node":node,"name":d["name"],"kind":"gen","tile":d["tile"],"def":d["def"]})
 
+
 # ---------------------------------------------------------------- UI
 func _panel() -> PanelContainer:
 	var p := PanelContainer.new()
@@ -402,6 +410,23 @@ func _build_ui() -> void:
 	map_close_btn.offset_top = -58; map_close_btn.offset_bottom = -18
 	map_close_btn.pressed.connect(close_map)
 	map_panel.add_child(map_close_btn)
+	_add_paper_grain()
+
+
+# Paper Storybook conversion: one faint grain overlay above the world,
+# below the dialogue/menu layer (ui_layer is 30). Screen-space
+# multiply, ~0.12 strength — the whole scene reads as printed paper.
+func _add_paper_grain() -> void:
+	var gl := CanvasLayer.new()
+	gl.layer = 15
+	add_child(gl)
+	var rect := ColorRect.new()
+	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var m := ShaderMaterial.new()
+	m.shader = PaperGrainShader
+	rect.material = m
+	gl.add_child(rect)
 
 func show_dialogue(who:String, lines:Array, callback:String="") -> void:
 	get_viewport().gui_release_focus() # Z/Enter must advance dialogue, not a stale button
@@ -1235,6 +1260,17 @@ func _tint_for_time() -> Color:
 	return Color(1, 1, 1)
 
 func _process(delta: float) -> void:
+	# Paper conversion (Dec 30, 2026)
+	anim_t += delta
+	if player != null:
+		var target := 1.0 if player_moving else 0.0
+		var rate := 5.0 if target > player_lift else 3.2
+		player_lift = move_toward(player_lift, target, rate * delta)
+		var eff := player_lift * (0.93 + 0.07 * sin(walk_phase * 2.0))
+		(player as PersonDrawer).set_paper_motion(eff, 0.0)
+	for i in npcs.size():
+		var n = npcs[i]
+		(n["node"] as PersonDrawer).set_paper_motion(0.0, sin(anim_t * 0.85 + float(i) * 1.93) * 1.15)
 	# Day/night clock: 1 game-minute per real second of walking around.
 	# advance_minutes wraps the clock AND advances GS.day (item 9).
 	# While the MAP is open the clock and the storm cycle freeze:
@@ -1262,7 +1298,6 @@ func _process(delta: float) -> void:
 		elif GS.weather == "storm":
 			wtxt = "  |  storm"
 		hud_label.text = "%s   %02d:%02d%s" % [String(area_spec.get("name", current_area)), GS.time_min / 60, GS.time_min % 60, wtxt]
-
 
 # ---------------------------------------------------------------- QA
 func screenshot(name:String) -> void:
@@ -1420,101 +1455,170 @@ func _ready_post_battle_check() -> void:
 class WorldDrawer:
 	extends Node2D
 	var world
+	# Paper Storybook conversion: Home Valley as a cut-paper sheet — cream
+	# backing, dusty-rose ground in big torn patches, mustard paths and
+	# sage grass as single connected pieces with cream seams, powder-
+	# blue pond, and a deckled sheet edge around the whole map.
 	func _draw() -> void:
 		var T := 48
-		for y in 44:
-			for x in 40:
-				var r := Rect2(x*T, y*T, T, T)
-				var col: Color
-				if y < 22: # route: lighter dry grass/dirt
-					col = Color(0.76,0.66,0.42) if (x+y)%7==0 else Color(0.72,0.63,0.40)
-				else:
-					col = Color(0.78,0.64,0.40) if (x+y)%7==0 else Color(0.74,0.60,0.37)
-				# dirt path: vertical road col 19-20 + town main street row 32-33 + east-west row 32
-				if x in [19,20] or (y in [32,33] and x>=2 and x<38) or (x in [26,27] and y>=26 and y<34):
-					col = Color(0.83,0.70,0.50)
-				draw_rect(r, col)
-				if world and world.grass_tiles.has(Vector2i(x,y)):
-					draw_rect(r, Color(0.42,0.55,0.24))
-					for i in 3:
-						var bx := x*T + 8 + i*14 + ((x*7+y*13) % 5)
-						draw_line(Vector2(bx, y*T+T-3), Vector2(bx+4, y*T+14+((x+i) % 3)*4), Color(0.31,0.45,0.17), 3.5)
-						draw_line(Vector2(bx+6, y*T+T-3), Vector2(bx+2, y*T+20), Color(0.38,0.52,0.21), 3.0)
-		# pond
-		draw_rect(Rect2(35*T,39*T,5*T,5*T), Color(0.35,0.55,0.62))
-		draw_rect(Rect2(35*T,39*T,5*T,6), Color(0.55,0.72,0.78))
-		# fence lines visual (route corrals)
-		for x in range(2,14): draw_rect(Rect2(x*T,10*T+20,T,7), Color(0.45,0.33,0.2))
-		for x in range(26,38): draw_rect(Rect2(x*T,16*T+20,T,7), Color(0.45,0.33,0.2))
-		# border fence visual
+		var W := 40 * T
+		var H := 44 * T
+		# cream backing sheet
+		draw_rect(Rect2(-24, -24, W + 48, H + 48), PK.CREAM)
+		# dusty-rose ground base
+		draw_rect(Rect2(0, 0, W, H), Color(0.80, 0.57, 0.45))
+		# big soft tone patches (paper sheets laid over the base)
+		var prng := RandomNumberGenerator.new()
+		prng.seed = 777
+		for i in 26:
+			var pw := prng.randf_range(200.0, 460.0)
+			var ph := prng.randf_range(150.0, 360.0)
+			var px := prng.randf_range(-40.0, W - pw + 40.0)
+			var py := prng.randf_range(-40.0, H - ph + 40.0)
+			var tone := Color(0.83, 0.60, 0.47) if i % 2 == 0 else Color(0.77, 0.54, 0.42)
+			draw_colored_polygon(PK.torn_points(Rect2(px, py, pw, ph), 5000 + i, 6.0, 64.0), tone)
+		# paths as connected paper pieces (road, town street, store spur)
+		var path_col := Color(0.88, 0.68, 0.38)
+		var paths := [Rect2(19 * T, -6, 2 * T, H + 12), Rect2(2 * T, 32 * T, 36 * T, 2 * T), Rect2(26 * T, 26 * T, 2 * T, 8 * T)]
+		var pi := 0
+		for pr in paths:
+			PK.draw_ground_piece(self, pr, path_col, 6000 + pi)
+			pi += 1
+		# tall-grass patches: one sage piece per patch + sparse cut tufts
+		if world:
+			var gi := 0
+			for p in world.grass_patches:
+				var gr := Rect2(p.position.x * T, p.position.y * T, p.size.x * T, p.size.y * T)
+				PK.draw_ground_piece(self, gr, Color(0.50, 0.60, 0.34), 7000 + gi)
+				var trng := RandomNumberGenerator.new()
+				trng.seed = 7100 + gi
+				for ty in range(p.position.y, p.position.y + p.size.y):
+					for tx in range(p.position.x, p.position.x + p.size.x):
+						for k in 2:
+							var bx := tx * T + trng.randf_range(8.0, 38.0)
+							var by := ty * T + T - 4.0
+							var bh := trng.randf_range(12.0, 22.0)
+							var lean := trng.randf_range(-3.0, 3.0)
+							draw_line(Vector2(bx, by), Vector2(bx + lean, by - bh), Color(0.36, 0.47, 0.22), 3.0)
+				gi += 1
+		# pond: powder-blue paper with a lighter inner sheet + lily pads
+		var pond := Rect2(35 * T, 39 * T, 5 * T, 5 * T)
+		PK.draw_ground_piece(self, pond, Color(0.52, 0.70, 0.82), 8000)
+		draw_colored_polygon(PK.torn_points(pond.grow(-16), 8001, 5.0, 44.0), Color(0.62, 0.78, 0.87))
+		for lp in [Vector2(36.5 * T, 41 * T), Vector2(38.2 * T, 42.6 * T), Vector2(37.2 * T, 40.2 * T)]:
+			draw_circle(lp, 13, Color(0.45, 0.60, 0.33))
+			draw_circle(lp + Vector2(3, -2), 9, Color(0.52, 0.66, 0.37))
+		# fences: a soft shadow line under each rail sells the lift
+		var fence := Color(0.50, 0.36, 0.20)
+		for x in range(2, 14):
+			_draw_fence_run(x * T, 10 * T, fence)
+		for x in range(26, 38):
+			_draw_fence_run(x * T, 16 * T, fence)
 		for x in 40:
-			draw_rect(Rect2(x*T,2,T,6), Color(0.45,0.33,0.2))
-			draw_rect(Rect2(x*T,43*T+40,T,6), Color(0.45,0.33,0.2))
+			draw_line(Vector2(x * T, 8), Vector2(x * T + T, 8), Color(0, 0, 0, 0.13), 6)
+			draw_line(Vector2(x * T, 5.5), Vector2(x * T + T, 5.5), fence, 6)
+			draw_line(Vector2(x * T, 43 * T + 45), Vector2(x * T + T, 43 * T + 45), Color(0, 0, 0, 0.13), 6)
+			draw_line(Vector2(x * T, 43 * T + 42.5), Vector2(x * T + T, 43 * T + 42.5), fence, 6)
+		# deckled sheet edge: cream torn strips just inside the map rim
+		var dw := 30.0
+		var strips := [Rect2(0, 0, W, dw), Rect2(0, H - dw, W, dw), Rect2(0, 0, dw, H), Rect2(W - dw, 0, dw, H)]
+		var si := 0
+		for sr in strips:
+			draw_colored_polygon(PK.torn_points(sr, 9000 + si, 4.0, 52.0), PK.CREAM_LIGHT)
+			si += 1
+
+	func _draw_fence_run(x0: float, y0: float, fence: Color) -> void:
+		var T := 48
+		draw_line(Vector2(x0, y0 + 27), Vector2(x0 + T, y0 + 27), Color(0, 0, 0, 0.14), 7)
+		draw_line(Vector2(x0, y0 + 23.5), Vector2(x0 + T, y0 + 23.5), fence, 7)
+		draw_rect(Rect2(x0 + 3, y0 + 13, 6, 17), fence.darkened(0.15))
+
 
 class BuildingDrawer:
 	extends Node2D
 	var info: Dictionary = {}
 	func _ready() -> void: y_sort_enabled = true
+	# Paper Storybook conversion: every building is a stack of cut-paper
+	# pieces — soft lift shadow, wall slab on a cream underlay, parapet
+	# roof overlapping with an eave shadow, porch as its own piece,
+	# door and windows as separate framed pieces. Same geometry and
+	# per-kind variants as the flat version.
 	func _draw() -> void:
 		var r: Rect2i = info["rect"]
-		var w := r.size.x*48.0; var h := r.size.y*48.0
+		var w := r.size.x * 48.0; var h := r.size.y * 48.0
 		var wall: Color = info["wall"]
-		# shadow
-		draw_rect(Rect2(6,h-8,w,10), Color(0,0,0,0.18))
-		# walls
-		draw_rect(Rect2(0,26,w,h-26), wall)
-		draw_rect(Rect2(0,26,w,6), wall.darkened(0.15))
-		# flat adobe roof with parapet + vigas (beam ends)
-		draw_rect(Rect2(-4,0,w+8,30), wall.darkened(0.28))
-		draw_rect(Rect2(-4,0,w+8,6), wall.darkened(0.4))
+		var seed := int(r.position.x * 131 + r.position.y * 17) + 20000
+		# wall slab
+		PK.draw_piece(self, Rect2(0, 26, w, h - 26), wall, seed + 2, 2.2)
+		draw_colored_polygon(PK.torn_points(Rect2(0, 26, w, 7), seed + 3, 1.5, 30.0), wall.darkened(0.15))
+		# parapet roof piece, overlapping the wall with an eave shadow
+		draw_rect(Rect2(-4, 28, w + 8, 5), Color(0, 0, 0, 0.13))
+		PK.draw_piece(self, Rect2(-4, 0, w + 8, 30), wall.darkened(0.28), seed + 4, 2.2, false)
+		draw_colored_polygon(PK.torn_points(Rect2(-4, 0, w + 8, 6), seed + 5, 1.5, 30.0), wall.darkened(0.4))
+		# vigas: beam-end tabs, each with its own tiny shadow
 		for i in range(0, int(w), 34):
-			draw_rect(Rect2(i,30,16,7), Color(0.4,0.28,0.16))
-		# porch: timber posts + porch roof across the front
-		draw_rect(Rect2(-6,h-64,w+12,10), Color(0.5,0.36,0.2))
-		for i in range(6, int(w)-4, 56):
-			draw_rect(Rect2(i,h-58,7,58), Color(0.42,0.3,0.17))
-		# door (center bottom) + windows
-		var dx := w/2 - 17
-		draw_rect(Rect2(dx,h-62,34,62), Color(0.36,0.24,0.13))
-		draw_rect(Rect2(dx+3,h-59,28,59), Color(0.45,0.31,0.17))
-		draw_circle(Vector2(dx+27,h-30),3, Color(0.8,0.7,0.4))
-		for wx in [w*0.2, w*0.72]:
-			draw_rect(Rect2(wx,58,30,34), Color(0.25,0.3,0.32))
-			draw_rect(Rect2(wx+3,61,24,28), Color(0.55,0.65,0.66))
+			draw_rect(Rect2(i + 2, 36, 16, 7), Color(0, 0, 0, 0.15))
+			draw_rect(Rect2(i, 33, 16, 7), Color(0.42, 0.29, 0.16))
+		# porch roof piece + timber posts
+		draw_rect(Rect2(-6, h - 57, w + 12, 6), Color(0, 0, 0, 0.12))
+		PK.draw_piece(self, Rect2(-6, h - 66, w + 12, 10), Color(0.52, 0.37, 0.20), seed + 6, 1.8, false)
+		for i in range(6, int(w) - 4, 56):
+			draw_rect(Rect2(i, h - 58, 7, 58), Color(0.42, 0.30, 0.17))
+		# door piece with a plank seam and knob
+		var dx := w / 2 - 17
+		PK.draw_piece(self, Rect2(dx, h - 62, 34, 62), Color(0.40, 0.27, 0.14), seed + 7, 1.5, false)
+		draw_rect(Rect2(dx + 16, h - 62, 2, 62), Color(0.30, 0.19, 0.09))
+		draw_circle(Vector2(dx + 27, h - 30), 3, Color(0.85, 0.72, 0.40))
+		# windows: powder-blue paper in cream frames
+		for wx in [w * 0.2, w * 0.72]:
+			PK.draw_piece(self, Rect2(wx, 58, 30, 34), Color(0.55, 0.68, 0.70), seed + 8 + int(wx), 1.5, false)
+			draw_rect(Rect2(wx + 13, 60, 3, 30), PK.CREAM)
 		match info["kind"]:
 			"station":
-				# glasshouse lean-to on the right side
-				draw_rect(Rect2(w-6,40,64,h-40), Color(0.6,0.75,0.7,0.85))
-				for i in range(0,64,16): draw_rect(Rect2(w-6+i,40,3,h-40), Color(0.4,0.45,0.4))
-				draw_rect(Rect2(w-10,32,72,10), Color(0.45,0.4,0.35))
+				# glasshouse lean-to: pale vellum sheet + rib lines
+				PK.draw_piece(self, Rect2(w - 6, 40, 64, h - 40), Color(0.62, 0.76, 0.70, 0.85), seed + 20, 2.0, false)
+				for i in range(0, 64, 16): draw_rect(Rect2(w - 6 + i, 40, 3, h - 40), Color(0.40, 0.45, 0.40))
+				PK.draw_piece(self, Rect2(w - 10, 32, 72, 10), Color(0.45, 0.40, 0.35), seed + 21, 1.8, false)
 			"rest":
-				# jade lantern over the door
-				draw_circle(Vector2(w/2, h-78), 10, Color(0.15,0.75,0.5))
-				draw_circle(Vector2(w/2, h-78), 6, Color(0.5,0.95,0.75))
-				draw_rect(Rect2(w/2-1,h-92,2,6), Color(0.3,0.2,0.1))
+				# jade lantern: paper ring + glowing core over the door
+				draw_circle(Vector2(w / 2 + 2, h - 76), 11, Color(0, 0, 0, 0.12))
+				draw_circle(Vector2(w / 2, h - 78), 11, PK.CREAM)
+				draw_circle(Vector2(w / 2, h - 78), 9, Color(0.15, 0.72, 0.48))
+				draw_circle(Vector2(w / 2, h - 78), 5.5, Color(0.55, 0.95, 0.76))
+				draw_rect(Rect2(w / 2 - 1, h - 92, 2, 6), Color(0.30, 0.20, 0.10))
 			"timber":
-				# pitched iron roof (river / mining country)
+				# pitched iron roof: grey paper polygon with a cream edge
 				var roof := PackedVector2Array([Vector2(-6, 30), Vector2(w / 2, -16), Vector2(w + 6, 30)])
-				draw_colored_polygon(roof, Color(0.45, 0.44, 0.44))
+				var roof_sh := PackedVector2Array()
+				for p in roof: roof_sh.append(p + Vector2(4, 6))
+				draw_colored_polygon(roof_sh, Color(0, 0, 0, 0.13))
+				draw_colored_polygon(roof, Color(0.47, 0.46, 0.46))
 				draw_line(Vector2(-6, 30), Vector2(w / 2, -16), Color(0.32, 0.31, 0.31), 3)
 				draw_line(Vector2(w + 6, 30), Vector2(w / 2, -16), Color(0.32, 0.31, 0.31), 3)
 			"brick":
-				# railroad money: brick walls + grey iron roof band
-				draw_rect(Rect2(-4, 8, w + 8, 22), Color(0.52, 0.50, 0.50))
+				# railroad money: iron roof band + brick tick marks
+				PK.draw_piece(self, Rect2(-4, 8, w + 8, 22), Color(0.52, 0.50, 0.50), seed + 22, 1.8, false)
 				for i in range(0, int(w), 26): draw_rect(Rect2(i, 12, 2, 14), Color(0.40, 0.22, 0.16))
 			"stone":
-				draw_rect(Rect2(-4, 4, w + 8, 26), wall.darkened(0.35))
+				PK.draw_piece(self, Rect2(-4, 4, w + 8, 26), wall.darkened(0.35), seed + 23, 1.8, false)
 				for i in range(0, int(w), 30): draw_rect(Rect2(i, 34, 3, h - 40), wall.darkened(0.2))
 			"tent":
 				var tent := PackedVector2Array([Vector2(0, h), Vector2(w / 2, 6), Vector2(w, h)])
+				var tent_sh := PackedVector2Array()
+				for p in tent: tent_sh.append(p + Vector2(5, 6))
+				draw_colored_polygon(tent_sh, Color(0, 0, 0, 0.13))
 				draw_colored_polygon(tent, wall)
 				draw_line(Vector2(w / 2, 6), Vector2(w / 2, h), wall.darkened(0.3), 3)
 			"store":
-				# hanging sign + barrels
-				draw_rect(Rect2(w/2-52,44,104,22), Color(0.42,0.3,0.17))
-				draw_rect(Rect2(w/2-52,44,104,3), Color(0.25,0.17,0.09))
-				draw_circle(Vector2(24,h-14),11, Color(0.5,0.36,0.2))
-				draw_circle(Vector2(48,h-12),10, Color(0.55,0.4,0.22))
+				# hanging sign as its own paper piece + barrels
+				draw_rect(Rect2(w / 2 - 50, 48, 104, 22), Color(0, 0, 0, 0.13))
+				PK.draw_piece(self, Rect2(w / 2 - 52, 44, 104, 22), Color(0.42, 0.30, 0.17), seed + 24, 1.5, false)
+				draw_rect(Rect2(w / 2 - 52, 44, 104, 3), Color(0.25, 0.17, 0.09))
+				draw_circle(Vector2(25, h - 12), 11, Color(0, 0, 0, 0.13))
+				draw_circle(Vector2(24, h - 14), 11, Color(0.50, 0.36, 0.20))
+				draw_circle(Vector2(49, h - 10), 10, Color(0, 0, 0, 0.13))
+				draw_circle(Vector2(48, h - 12), 10, Color(0.55, 0.40, 0.22))
+
 
 class TowerDrawer:
 	extends Node2D
@@ -1522,15 +1626,25 @@ class TowerDrawer:
 		var l := Label.new(); l.text="REST HOUSE"; l.add_theme_font_size_override("font_size",12)
 		l.add_theme_color_override("font_color", Color(0.2,0.12,0.05)); l.position=Vector2(-6,62)
 		add_child(l)
+	# Paper Storybook conversion: timber legs as paper strips with lift
+	# shadows, tank as stacked bands with cream seams, deckled rim.
 	func _draw() -> void:
-		# water tower: timber legs + corrugated tank
+		var wood := Color(0.42, 0.30, 0.17)
+		# lift shadows under the legs
 		for lx in [6, 76]:
-			draw_line(Vector2(lx,144), Vector2(lx+8,26), Color(0.42,0.3,0.17), 7)
-		draw_line(Vector2(6,100), Vector2(84,60), Color(0.42,0.3,0.17), 4)
-		draw_line(Vector2(84,100), Vector2(6,60), Color(0.42,0.3,0.17), 4)
-		draw_rect(Rect2(0,0,96,58), Color(0.62,0.6,0.58))
-		for i in range(0,58,10): draw_rect(Rect2(0,i,96,2), Color(0.5,0.48,0.46))
-		draw_rect(Rect2(-4,-12,104,14), Color(0.55,0.4,0.28))
+			draw_line(Vector2(lx + 4, 146), Vector2(lx + 12, 28), Color(0, 0, 0, 0.13), 8)
+		for lx in [6, 76]:
+			draw_line(Vector2(lx, 144), Vector2(lx + 8, 26), wood, 7)
+		draw_line(Vector2(8, 102), Vector2(86, 62), Color(0, 0, 0, 0.10), 4)
+		draw_line(Vector2(86, 102), Vector2(8, 62), Color(0, 0, 0, 0.10), 4)
+		draw_line(Vector2(6, 100), Vector2(84, 60), wood, 4)
+		draw_line(Vector2(84, 100), Vector2(6, 60), wood, 4)
+		# tank: cream underlay, stacked corrugated bands, deckled rim
+		draw_colored_polygon(PK.torn_points(Rect2(-2, -2, 100, 62), 31001, 2.0, 26.0), PK.CREAM)
+		draw_colored_polygon(PK.torn_points(Rect2(0, 0, 96, 58), 31002, 2.0, 26.0), Color(0.62, 0.60, 0.58))
+		for i in range(0, 58, 10): draw_rect(Rect2(0, i, 96, 2), Color(0.50, 0.48, 0.46))
+		draw_colored_polygon(PK.torn_points(Rect2(-4, -12, 104, 14), 31003, 2.0, 26.0), Color(0.55, 0.40, 0.28))
+
 
 class PersonDrawer:
 	extends Node2D
@@ -1538,57 +1652,94 @@ class PersonDrawer:
 	var dir := "down"
 	var moving := false
 	var phase := 0.0
-	var shirt := Color(0.3,0.4,0.55)
-	func set_kind(k:String, d:String, m:bool, p:float) -> void:
-		if k!=kind or d!=dir or m!=moving or absf(p-phase)>0.01:
-			kind=k; dir=d; moving=m; phase=p; queue_redraw()
+	var shirt := Color(0.3, 0.4, 0.55)
+	var paper_seed := 0
+	# Paper conversion (Dec 30, 2026)
+	var paper_lift := 0.0
+	var paper_breath := 0.0
+	func _ready() -> void:
+		# stable per-instance seed: torn edges must not crawl between redraws
+		paper_seed = int(get_instance_id() % 90000) + 40000
+	func set_kind(k: String, d: String, m: bool, p: float) -> void:
+		if k != kind or d != dir or m != moving or absf(p - phase) > 0.01:
+			kind = k; dir = d; moving = m; phase = p; queue_redraw()
+	# Paper conversion (Dec 30, 2026)
+	func set_paper_motion(l: float, b: float) -> void:
+		if absf(l - paper_lift) > 0.004 or absf(b - paper_breath) > 0.05:
+			paper_lift = l; paper_breath = b; queue_redraw()
+	# Paper Storybook conversion: the frontier figure redrawn as a paper
+	# doll — rounded hand-cut pieces with cream rims and tiny lift
+	# shadows. Same feet origin, proportions, shirt-colour identity,
+	# walk phase and direction logic as the blocky original.
 	func _draw() -> void:
-		# origin at feet. Simple frontier kid / townsfolk: boots, legs (2-frame), shirt, head, hat.
+		var sd := paper_seed
 		var leg := 0.0
 		if moving: leg = sin(phase) * 5.0
-		draw_ellipse_shadow()
-		var skin := Color(0.85,0.62,0.45)
-		var pants := Color(0.35,0.28,0.2)
-		var hatc := Color(0.55,0.4,0.22) if kind=="player" else Color(0.45,0.35,0.24)
+		# Paper conversion (Dec 30, 2026)
+		PK.draw_soft_ellipse(self, Vector2(0, -1), 19.0 + paper_lift * 8.0, 6.0 + paper_lift * 3.5, 0.26 - paper_lift * 0.09)
+		var rise := paper_lift * 6.5 + paper_breath
+		if rise > 0.01: draw_set_transform(Vector2(0, -rise), 0.0, Vector2.ONE)
+		var skin := Color(0.87, 0.64, 0.47)
+		var pants := Color(0.36, 0.29, 0.21)
+		var hatc := Color(0.56, 0.41, 0.23) if kind == "player" else Color(0.45, 0.35, 0.24)
 		if kind != "player": hatc = shirt.darkened(0.3)
-		var sc: Color = Color(0.3,0.42,0.6) if kind=="player" else shirt
-		# legs
-		draw_rect(Rect2(-11,-24+maxf(0.0,leg)*0.3,8,24-maxf(0.0,leg)*0.3), pants)
-		draw_rect(Rect2(3,-24+maxf(0.0,-leg)*0.3,8,24-maxf(0.0,-leg)*0.3), pants)
-		# boots
-		draw_rect(Rect2(-12,-4+maxf(0.0,leg)*0.3,10,4), Color(0.3,0.2,0.12))
-		draw_rect(Rect2(2,-4+maxf(0.0,-leg)*0.3,10,4), Color(0.3,0.2,0.12))
-		# body
-		draw_rect(Rect2(-14,-52,28,30), sc)
-		draw_rect(Rect2(-14,-52,28,5), sc.darkened(0.2))
-		# arms (side view: one arm)
-		if dir == "left": draw_rect(Rect2(-20,-50,7,24), sc.darkened(0.1))
-		elif dir == "right": draw_rect(Rect2(13,-50,7,24), sc.darkened(0.1))
+		var sc: Color = Color(0.3, 0.42, 0.6) if kind == "player" else shirt
+		# legs: tapered paper pieces swinging with the walk phase
+		_draw_leg(-6, leg, pants, sd + 1)
+		_draw_leg(6, -leg, pants, sd + 2)
+		# torso: rounded shirt piece on a cream rim, darker hem band
+		draw_colored_polygon(PK.blob_points(Vector2(0, -37), 16.5, 18.5, sd + 3, 1.3, 4.0), PK.CREAM)
+		draw_colored_polygon(PK.blob_points(Vector2(0, -38), 15, 17, sd + 4, 1.3, 4.0), sc)
+		draw_colored_polygon(PK.blob_points(Vector2(0, -24), 13.5, 4.5, sd + 5, 1.0, 3.0), sc.darkened(0.18))
+		# arms: rounded sticks, counter-swinging against the legs
+		var asw := leg * 0.45
+		if dir == "left":
+			_draw_arm(Vector2(-15, -38), 0.35 + asw * 0.02, sc.darkened(0.1), sd + 6)
+		elif dir == "right":
+			_draw_arm(Vector2(15, -38), -0.35 - asw * 0.02, sc.darkened(0.1), sd + 7)
 		else:
-			draw_rect(Rect2(-20,-50,7,24), sc.darkened(0.1))
-			draw_rect(Rect2(13,-50,7,24), sc.darkened(0.1))
+			_draw_arm(Vector2(-15.5, -38), 0.30 - asw * 0.02, sc.darkened(0.1), sd + 6)
+			_draw_arm(Vector2(15.5, -38), -0.30 + asw * 0.02, sc.darkened(0.1), sd + 7)
 		# head
 		if dir == "up":
-			draw_circle(Vector2(0,-62),11, hatc.darkened(0.1))
+			draw_circle(Vector2(0, -61), 11.5, hatc.darkened(0.05))
 		else:
-			draw_circle(Vector2(0,-62),11, skin)
+			draw_circle(Vector2(0.8, -60.2), 11.6, PK.CREAM)
+			draw_circle(Vector2(0, -61), 11, skin)
+			draw_circle(Vector2(0, -64), 10, Color(0, 0, 0, 0.08)) # brim shade on the brow
 			if dir == "down":
-				draw_circle(Vector2(-4,-60),1.8, Color(0.1,0.08,0.06))
-				draw_circle(Vector2(4,-60),1.8, Color(0.1,0.08,0.06))
+				draw_circle(Vector2(-4, -60), 1.8, Color(0.1, 0.08, 0.06))
+				draw_circle(Vector2(4, -60), 1.8, Color(0.1, 0.08, 0.06))
 			elif dir == "left":
-				draw_circle(Vector2(-6,-60),1.8, Color(0.1,0.08,0.06))
+				draw_circle(Vector2(-6, -60), 1.8, Color(0.1, 0.08, 0.06))
 			elif dir == "right":
-				draw_circle(Vector2(6,-60),1.8, Color(0.1,0.08,0.06))
-		# hat: brim + crown (frontier wide brim, flat)
-		draw_rect(Rect2(-16,-76,32,5), hatc)
-		draw_rect(Rect2(-9,-86,18,11), hatc)
-		draw_rect(Rect2(-9,-79,18,3), hatc.darkened(0.25))
-	func draw_ellipse_shadow() -> void:
-		var pts := PackedVector2Array()
-		for i in 16:
-			var a := TAU*i/16.0
-			pts.append(Vector2(cos(a)*17, sin(a)*5-2))
-		draw_colored_polygon(pts, Color(0,0,0,0.22))
+				draw_circle(Vector2(6, -60), 1.8, Color(0.1, 0.08, 0.06))
+		# hat: uneven wide brim as its own piece + rounded crown + band
+		draw_colored_polygon(PK.blob_points(Vector2(0, -71), 19, 5.5, sd + 8, 1.7, 2.0), hatc)
+		draw_colored_polygon(PK.blob_points(Vector2(0, -79), 10, 7, sd + 9, 1.2, 4.0), hatc)
+		draw_colored_polygon(PK.blob_points(Vector2(0, -75.5), 10.2, 2.6, sd + 10, 0.9, 3.0), hatc.darkened(0.25))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE) # Paper conversion (Dec 30, 2026)
+
+	func _draw_leg(cx: float, swing: float, pants: Color, sd: int) -> void:
+		var lift := maxf(0.0, swing) * 0.3
+		var fx := cx + swing * 0.9
+		var pts := PackedVector2Array([
+			Vector2(cx - 4.5, -27), Vector2(cx + 4.5, -27),
+			Vector2(fx + 4.0, -4 - lift), Vector2(fx - 4.0, -4 - lift)])
+		draw_colored_polygon(pts, pants)
+		# boot: a small dark blob at the foot
+		draw_colored_polygon(PK.blob_points(Vector2(fx + 1.0, -2.5 - lift), 6.0, 3.0, sd, 0.8, 3.0), Color(0.30, 0.20, 0.12))
+
+	func _draw_arm(shoulder: Vector2, tilt: float, col: Color, sd: int) -> void:
+		# a rounded stick hanging from the shoulder, tilted outward
+		var pts := PK.blob_points(shoulder + Vector2(0, 10), 4.2, 12.0, sd, 0.9, 3.0)
+		var out := PackedVector2Array()
+		var c := cos(tilt)
+		var s := sin(tilt)
+		for p in pts:
+			var d := p - shoulder
+			out.append(shoulder + Vector2(d.x * c - d.y * s, d.x * s + d.y * c))
+		draw_colored_polygon(out, col)
 
 
 class GenericDrawer:
@@ -1601,37 +1752,83 @@ class GenericDrawer:
 		var g1: Color = spec.get("ground", Color(0.74, 0.62, 0.40))
 		var g2: Color = spec.get("ground2", Color(0.70, 0.58, 0.37))
 		var interior := bool(spec.get("interior", false))
-		for y in rows:
-			for x in cols:
-				var r := Rect2(x * T, y * T, T, T)
-				draw_rect(r, g1 if (x + y) % 7 == 0 else g2)
-				if interior and (x == 0 or y == 0 or x == cols - 1 or y == rows - 1):
-					draw_rect(r, Color(0.30, 0.22, 0.14))
+		var W := cols * T
+		var H := rows * T
+		var base_seed := 200000 + int(abs(String(spec.get("id", "")).hash()) % 100000)
+		# Paper conversion: cream backing sheet under the whole area.
+		draw_rect(Rect2(-24, -24, W + 48, H + 48), PK.CREAM)
+		# Ground: flat spec-colour base + seeded torn tone patches in
+		# the area's own two spec colours (replaces the flat checker).
+		draw_rect(Rect2(0, 0, W, H), g2)
+		var grng := RandomNumberGenerator.new()
+		grng.seed = base_seed + 3000
+		var npatch := 10 + (cols * rows) / 90
+		for i in npatch:
+			var pw := grng.randf_range(180.0, 420.0)
+			var ph := grng.randf_range(140.0, 330.0)
+			var px := grng.randf_range(-40.0, W - pw + 40.0)
+			var py := grng.randf_range(-40.0, H - ph + 40.0)
+			var tone: Color = g1 if i % 2 == 0 else g2.lightened(0.05)
+			draw_colored_polygon(PK.torn_points(Rect2(px, py, pw, ph), base_seed + 3100 + i, 6.0, 64.0), tone)
+		# Interior wall border: four torn dark-wood strips (floor is
+		# the ground above; furniture pieces are drawn below).
+		if interior:
+			var wallc := Color(0.30, 0.22, 0.14)
+			var wstrips := [Rect2(0, 0, W, T), Rect2(0, H - T, W, T), Rect2(0, 0, T, H), Rect2(W - T, 0, T, H)]
+			for wi in wstrips.size():
+				draw_colored_polygon(PK.torn_points(wstrips[wi], base_seed + 5000 + wi, 3.0, 40.0), wallc)
+		# Paths: one connected torn piece per spec rect, cream seam,
+		# tinted by the spec path colour.
+		var ppi := 0
 		for p in spec.get("paths", []):
 			var pr: Rect2i = p
-			for y in range(pr.position.y, pr.position.y + pr.size.y):
-				for x in range(pr.position.x, pr.position.x + pr.size.x):
-					draw_rect(Rect2(x * T, y * T, T, T), spec.get("path", Color(0.83, 0.70, 0.50)))
+			PK.draw_ground_piece(self, Rect2(pr.position.x * T, pr.position.y * T, pr.size.x * T, pr.size.y * T), spec.get("path", Color(0.83, 0.70, 0.50)), base_seed + 4000 + ppi)
+			ppi += 1
+		# Waters: torn blue piece + lighter inner sheet.
+		var wwi := 0
 		for w in spec.get("waters", []):
 			var wr: Rect2i = w["rect"]
-			draw_rect(Rect2(wr.position.x * T, wr.position.y * T, wr.size.x * T, wr.size.y * T), Color(0.35, 0.55, 0.62))
-			draw_rect(Rect2(wr.position.x * T, wr.position.y * T, wr.size.x * T, 6), Color(0.55, 0.72, 0.78))
+			var wrect := Rect2(wr.position.x * T, wr.position.y * T, wr.size.x * T, wr.size.y * T)
+			PK.draw_ground_piece(self, wrect, Color(0.35, 0.55, 0.62), base_seed + 6000 + wwi)
+			draw_colored_polygon(PK.torn_points(wrect.grow(-12), base_seed + 6100 + wwi, 4.0, 40.0), Color(0.55, 0.72, 0.78))
+			wwi += 1
 		var zcols := {"tall": Color(0.42, 0.55, 0.24), "dry": Color(0.66, 0.55, 0.30), "scrub": Color(0.60, 0.50, 0.28),
 			"reeds": Color(0.35, 0.55, 0.35), "plains": Color(0.50, 0.58, 0.26), "high": Color(0.55, 0.60, 0.30),
 			"cave": Color(0.38, 0.35, 0.40), "ruins": Color(0.45, 0.42, 0.40), "spring": Color(0.40, 0.52, 0.45), "rail": Color(0.55, 0.48, 0.36)}
+		# Zones: one torn piece per zone rect in the zone kind's colour,
+		# with sparse cut-paper tuft stamps (seeded per tile).
+		var zzi := 0
 		for z in spec.get("zones", []):
 			var zr: Rect2i = z["rect"]
 			var zc: Color = zcols.get(String(z["kind"]), Color(0.5, 0.5, 0.3))
+			PK.draw_ground_piece(self, Rect2(zr.position.x * T, zr.position.y * T, zr.size.x * T, zr.size.y * T), zc, base_seed + 7000 + zzi)
 			for y in range(zr.position.y, zr.position.y + zr.size.y):
 				for x in range(zr.position.x, zr.position.x + zr.size.x):
-					draw_rect(Rect2(x * T, y * T, T, T), zc)
-					for i in 3:
-						var bx := x * T + 8 + i * 14 + ((x * 7 + y * 13) % 5)
-						draw_line(Vector2(bx, y * T + T - 3), Vector2(bx + 4, y * T + 14 + ((x + i) % 3) * 4), zc.darkened(0.25), 3.0)
+					var trng := RandomNumberGenerator.new()
+					trng.seed = base_seed + 7500 + zzi * 1000 + y * 131 + x * 17
+					for k in 2:
+						var bx := x * T + trng.randf_range(8.0, 38.0)
+						var by := y * T + T - 4.0
+						var bh := trng.randf_range(12.0, 22.0)
+						var lean := trng.randf_range(-3.0, 3.0)
+						draw_line(Vector2(bx, by), Vector2(bx + lean, by - bh), zc.darkened(0.25), 3.0)
+			zzi += 1
+		# Furniture: raised paper pieces (soft shadow + cream underlay)
+		# in the spec colour, darkened top strip kept.
+		var ffi := 0
 		for f in spec.get("furniture", []):
 			var fr: Rect2i = f["rect"]
-			draw_rect(Rect2(fr.position.x * T, fr.position.y * T, fr.size.x * T, fr.size.y * T), f["color"])
-			draw_rect(Rect2(fr.position.x * T, fr.position.y * T, fr.size.x * T, 5), (f["color"] as Color).darkened(0.25))
+			var frect := Rect2(fr.position.x * T, fr.position.y * T, fr.size.x * T, fr.size.y * T)
+			PK.draw_piece(self, frect, f["color"], base_seed + 8000 + ffi, 2.0)
+			draw_rect(Rect2(frect.position.x, frect.position.y, frect.size.x, 5), (f["color"] as Color).darkened(0.25))
+			ffi += 1
+		# Deckled sheet edge just inside the area boundary (outdoor
+		# areas; interiors already got their wall strips above).
+		if not interior:
+			var dw := 26.0
+			var dstrips := [Rect2(0, 0, W, dw), Rect2(0, H - dw, W, dw), Rect2(0, 0, dw, H), Rect2(W - dw, 0, dw, H)]
+			for di in dstrips.size():
+				draw_colored_polygon(PK.torn_points(dstrips[di], base_seed + 9000 + di, 4.0, 52.0), PK.CREAM_LIGHT)
 		# place flavour by area id
 		match String(spec.get("id", "")):
 			"rail_line":

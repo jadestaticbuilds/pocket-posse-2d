@@ -1,6 +1,90 @@
 extends Node2D
 ## Pocket Posse Stage 1 — turn-based wild battle. FIGHT / SNARE n / RUN.
 
+const PK = preload("res://game/paper_kit.gd") # Paper Storybook proof toolkit
+const PaperGrainShader = preload("res://game/paper_grain.gdshader")
+const RattleShader = preload("res://game/paper_rattle.gdshader") # ANIM PROOF (Dec 30, 2026)
+
+# FULL PAPER CONVERSION (Dec 30, 2026): one paper diorama system for
+# every battle context. The context is resolved from live game state
+# (area darkness, storm weather, water/casting encounter context, the
+# day/night clock) and this table supplies palette + prop dressing;
+# BackdropDrawer draws the same torn-strip/mound/shadow construction
+# for all of them.
+const BACKDROP_CONTEXTS := {
+	"desert": { # default: the proof's desert-day diorama, unchanged
+		"sky": Color(0.95, 0.89, 0.76),
+		"silh": [Color(0.78, 0.56, 0.44), Color(0.72, 0.52, 0.42), Color(0.62, 0.64, 0.42)],
+		"strips": [Color(0.85, 0.62, 0.44), Color(0.81, 0.56, 0.41), Color(0.76, 0.51, 0.37), Color(0.71, 0.47, 0.34)],
+		"platform": Color(0.79, 0.57, 0.38),
+		"tuft": Color(0.45, 0.55, 0.30),
+		"stone": Color(0.55, 0.48, 0.42), "stone_hi": Color(0.63, 0.56, 0.49),
+		"prop": "cactus", "prop_col": Color(0.42, 0.55, 0.32),
+	},
+	"water": { # wading / pond-edge / casting fights: blue vellum sheets + banks
+		"sky": Color(0.83, 0.89, 0.91),
+		"silh": [Color(0.55, 0.68, 0.72), Color(0.48, 0.62, 0.68), Color(0.42, 0.58, 0.55)],
+		"strips": [Color(0.62, 0.76, 0.82), Color(0.56, 0.71, 0.79), Color(0.50, 0.66, 0.76), Color(0.45, 0.61, 0.72)],
+		"platform": Color(0.80, 0.72, 0.52),
+		"tuft": Color(0.35, 0.55, 0.38),
+		"stone": Color(0.45, 0.52, 0.55), "stone_hi": Color(0.55, 0.62, 0.65),
+		"prop": "bank", "prop_col": Color(0.88, 0.94, 0.96),
+	},
+	"cave": { # Echo Cave dark areas: deep browns, lamp-warm highlights, rock slabs
+		"sky": Color(0.23, 0.18, 0.15),
+		"silh": [Color(0.30, 0.24, 0.19), Color(0.27, 0.21, 0.17), Color(0.33, 0.26, 0.20)],
+		"strips": [Color(0.36, 0.28, 0.21), Color(0.33, 0.25, 0.19), Color(0.30, 0.23, 0.17), Color(0.27, 0.20, 0.15)],
+		"platform": Color(0.40, 0.31, 0.23),
+		"tuft": Color(0.85, 0.62, 0.30),
+		"stone": Color(0.32, 0.26, 0.21), "stone_hi": Color(0.42, 0.34, 0.26),
+		"prop": "slab", "prop_col": Color(0.38, 0.30, 0.23),
+	},
+	"night": { # indigo paper, moonlit cream edges
+		"sky": Color(0.16, 0.18, 0.32),
+		"silh": [Color(0.24, 0.26, 0.42), Color(0.21, 0.23, 0.38), Color(0.26, 0.28, 0.40)],
+		"strips": [Color(0.30, 0.30, 0.46), Color(0.27, 0.27, 0.42), Color(0.24, 0.24, 0.38), Color(0.21, 0.21, 0.34)],
+		"platform": Color(0.34, 0.33, 0.48),
+		"tuft": Color(0.25, 0.32, 0.26),
+		"stone": Color(0.30, 0.30, 0.40), "stone_hi": Color(0.38, 0.38, 0.48),
+		"prop": "moon", "prop_col": Color(0.96, 0.90, 0.76),
+	},
+	"storm": { # rain-grey sheets, pale rain streaks
+		"sky": Color(0.55, 0.58, 0.62),
+		"silh": [Color(0.45, 0.48, 0.52), Color(0.41, 0.44, 0.48), Color(0.47, 0.49, 0.50)],
+		"strips": [Color(0.50, 0.52, 0.52), Color(0.46, 0.48, 0.49), Color(0.42, 0.44, 0.46), Color(0.38, 0.40, 0.43)],
+		"platform": Color(0.52, 0.50, 0.45),
+		"tuft": Color(0.32, 0.40, 0.30),
+		"stone": Color(0.42, 0.44, 0.46), "stone_hi": Color(0.52, 0.54, 0.56),
+		"prop": "rain", "prop_col": Color(0.85, 0.88, 0.92, 0.45),
+	},
+}
+
+# Which diorama context this battle plays in. Cave darkness comes from
+# the area spec's own "dark" flag (Echo Cave upper/deep); storm from
+# the weather override; water from the encounter context world.gd set;
+# night from the same clock thresholds world.gd's is_night() uses.
+func _paper_context() -> String:
+	var spec: Dictionary = Areas.all().get(GS.area, {})
+	if bool(spec.get("dark", false)): return "cave"
+	if GS.weather == "storm": return "storm"
+	if GS.battle_context in ["water", "casting"]: return "water"
+	if GS.time_min >= 1140 or GS.time_min < 300: return "night"
+	return "desert"
+# ANIM PROOF (Dec 30, 2026): paper rattle + attacker flare state
+var foe_rattle := 0.0
+var my_rattle := 0.0
+var rattle_t := 0.0
+var foe_base_pos := Vector2.ZERO
+var my_base_pos := Vector2.ZERO
+var foe_base_scale := Vector2.ONE
+var my_base_scale := Vector2.ONE
+var foe_seen: AnimatedSprite2D = null
+var my_seen: AnimatedSprite2D = null
+var foe_flare_off := Vector2.ZERO
+var my_flare_off := Vector2.ZERO
+var foe_flare_s := 1.0
+var my_flare_s := 1.0
+
 var rng := RandomNumberGenerator.new()
 var foe: Dictionary
 var active_idx := 0
@@ -74,21 +158,90 @@ func _ready() -> void:
 		print("QA_SHOT battle")
 		get_tree().quit()
 
+# ANIM PROOF (Dec 30, 2026): attach the paper rattle shader to a sprite
+func _paper_attach(spr: AnimatedSprite2D, sd: float) -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = RattleShader
+	mat.set_shader_parameter("seed", sd)
+	spr.material = mat
+
+# ANIM PROOF (Dec 30, 2026): attacker lunge/scale flare, tweened on self vars
+func _paper_flare(att_is_mine: bool) -> void:
+	if att_is_mine:
+		if my_sprite == null: return
+		var tw := create_tween()
+		tw.tween_property(self, "my_flare_off", Vector2(14, -6), 0.10)
+		tw.tween_property(self, "my_flare_off", Vector2.ZERO, 0.22)
+		var tw2 := create_tween()
+		tw2.tween_property(self, "my_flare_s", 1.06, 0.10)
+		tw2.tween_property(self, "my_flare_s", 1.0, 0.22)
+	else:
+		if foe_sprite == null: return
+		var tw := create_tween()
+		tw.tween_property(self, "foe_flare_off", Vector2(-14, 6), 0.10)
+		tw.tween_property(self, "foe_flare_off", Vector2.ZERO, 0.22)
+		var tw2 := create_tween()
+		tw2.tween_property(self, "foe_flare_s", 1.06, 0.10)
+		tw2.tween_property(self, "foe_flare_s", 1.0, 0.22)
+
+# ANIM PROOF (Dec 30, 2026): drive rattle decay, shader param, and sprite wobble
+func _process(delta: float) -> void:
+	rattle_t += delta
+	# foe side (seed 0.0)
+	if foe_sprite != null:
+		var spr := foe_sprite
+		if spr != foe_seen:
+			foe_seen = spr
+			foe_base_pos = spr.position
+			foe_base_scale = spr.scale
+			_paper_attach(spr, 0.0)
+		if spr.material == null:
+			_paper_attach(spr, 0.0)
+		foe_rattle = maxf(0.0, foe_rattle - delta * 1.7)
+		var m: ShaderMaterial = spr.material as ShaderMaterial
+		if m: m.set_shader_parameter("rattle", foe_rattle)
+		var roff := Vector2(sin(rattle_t * 66.0 + 0.0 * 9.0), cos(rattle_t * 57.0 + 0.0 * 5.0)) * 4.5 * foe_rattle
+		roff.y *= 0.55
+		spr.position = foe_base_pos + roff + foe_flare_off
+		spr.rotation = 0.022 * sin(rattle_t * 60.0 + 0.0 * 7.0) * foe_rattle
+		spr.scale = foe_base_scale * foe_flare_s * (1.0 + 0.02 * sin(rattle_t * 48.0) * foe_rattle)
+	# my side (seed 2.7)
+	if my_sprite != null:
+		var spr2 := my_sprite
+		if spr2 != my_seen:
+			my_seen = spr2
+			my_base_pos = spr2.position
+			my_base_scale = spr2.scale
+			_paper_attach(spr2, 2.7)
+		if spr2.material == null:
+			_paper_attach(spr2, 2.7)
+		my_rattle = maxf(0.0, my_rattle - delta * 1.7)
+		var m2: ShaderMaterial = spr2.material as ShaderMaterial
+		if m2: m2.set_shader_parameter("rattle", my_rattle)
+		var roff2 := Vector2(sin(rattle_t * 66.0 + 2.7 * 9.0), cos(rattle_t * 57.0 + 2.7 * 5.0)) * 4.5 * my_rattle
+		roff2.y *= 0.55
+		spr2.position = my_base_pos + roff2 + my_flare_off
+		spr2.rotation = 0.022 * sin(rattle_t * 60.0 + 2.7 * 7.0) * my_rattle
+		spr2.scale = my_base_scale * my_flare_s * (1.0 + 0.02 * sin(rattle_t * 48.0) * my_rattle)
+
 func _build_scene() -> void:
-	# backdrop: warm sky + ground band
-	var bg := Polygon2D.new()
-	bg.polygon = PackedVector2Array([Vector2(0,0),Vector2(1280,0),Vector2(1280,470),Vector2(0,470)])
-	bg.color = Color(0.92,0.76,0.52); bg.z_index=-10; add_child(bg)
-	var gnd := Polygon2D.new()
-	gnd.polygon = PackedVector2Array([Vector2(0,470),Vector2(1280,470),Vector2(1280,720),Vector2(0,720)])
-	gnd.color = Color(0.72,0.58,0.36); gnd.z_index=-9; add_child(gnd)
-	# platforms
-	for p in [Vector2(900,388), Vector2(330,548)]:
-		var pts := PackedVector2Array()
-		for i in 24:
-			var a := TAU*i/24.0
-			pts.append(p + Vector2(cos(a)*190, sin(a)*38))
-		var poly := Polygon2D.new(); poly.polygon = pts; poly.color = Color(0.6,0.5,0.3); poly.z_index=-5; add_child(poly)
+	# Paper Storybook proof backdrop: a layered paper diorama (cream
+	# sky sheet, torn mesa silhouettes, torn ground strips with cream
+	# seams, torn platform mounds + soft contact shadows) drawn by
+	# BackdropDrawer. UI stays on its own layer, un-grained; a faint
+	# grain overlay sits between the scene and the UI.
+	var backdrop := BackdropDrawer.new()
+	backdrop.pk = PK
+	backdrop.pal = BACKDROP_CONTEXTS[_paper_context()]
+	backdrop.z_index = -10
+	add_child(backdrop)
+	var gl := CanvasLayer.new(); gl.layer = 15; add_child(gl)
+	var grect := ColorRect.new()
+	grect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	grect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gm := ShaderMaterial.new(); gm.shader = PaperGrainShader
+	grect.material = gm
+	gl.add_child(grect)
 	foe_sprite = GS.make_baked_sprite(foe["species"], 300.0)
 	foe_sprite.position = Vector2(900, 400)
 	foe_sprite.play("down_idle")
@@ -309,10 +462,17 @@ func do_move(att:Dictionary, def:Dictionary, mv:String, att_is_mine:bool) -> voi
 	var power := int(d.get("scavenge_power", int(d["p"])))
 	var total_dealt := 0
 	if power > 0:
+		_paper_flare(att_is_mine) # ANIM PROOF (Dec 30, 2026)
 		var mult := GameData.type_mult(d["t"], GameData.SPECIES[def["species"]]["types"])
 		if mult == 0.0:
 			show_msg("It doesn't affect %s..." % dname); await wait(0.6); return
 		var hits := int(d.get("hits", 1))
+		# FULL PAPER CONVERSION (Dec 30, 2026): any damaging move that
+		# connects (past accuracy, past the immunity check above) lands
+		# as a burst of paper pieces in its type's family over the
+		# defender. Misses and no-effect moves never reach this line.
+		var dsp := foe_sprite if att_is_mine else my_sprite
+		if dsp: spawn_paper_burst(dsp.position + Vector2(0, -110), String(d.get("t", "Normal")))
 		for hit_i in hits:
 			if int(def["hp"]) <= 0: break
 			if hit_i > 0:
@@ -330,6 +490,9 @@ func do_move(att:Dictionary, def:Dictionary, mv:String, att_is_mine:bool) -> voi
 			dmg = int(dmg * stab * mult * rng.randf_range(0.85,1.0) * (1.5 if crit else 1.0))
 			dmg = maxi(1, dmg)
 			def["hp"] = maxi(0, int(def["hp"]) - dmg)
+			# ANIM PROOF (Dec 30, 2026): defender rattles on hit
+			if att_is_mine: foe_rattle = 1.0
+			else: my_rattle = 1.0
 			total_dealt += dmg
 			_refresh_info()
 			var extra := ""
@@ -790,3 +953,192 @@ func run_qa_battle() -> void:
 			if over: break
 			_choose_move(mine()["moves"][0])
 			while busy: await get_tree().create_timer(0.2).timeout
+
+# ------------------------------------------------------------------
+# Paper Storybook proof: ember shard effect + paper diorama backdrop
+
+# FULL PAPER CONVERSION (Dec 30, 2026): ONE paper-burst system for
+# every move type. spawn_paper_burst() is the only burst function;
+# this table carries each type's family: colours, piece shape, count,
+# size range, throw distance, end-of-flight fall (+ drops, - floats)
+# and duration. Fire's row reproduces the proof's ember burst exactly
+# (20 shards, 18-46px, 40-130 throw, +46 fall, 0.55s).
+const BURSTS := {
+	"Fire":   {"shape": "shard",   "count": 20, "smin": 18.0, "smax": 46.0, "dmin": 40.0, "dmax": 130.0, "fall": 46.0,  "dur": 0.55, "alpha": 1.0,
+		"cols": [Color(1.0, 0.45, 0.08), Color(1.0, 0.62, 0.15), Color(0.98, 0.80, 0.35), Color(0.85, 0.30, 0.05), Color(0.99, 0.93, 0.78)]},
+	"Water":  {"shape": "drop",    "count": 22, "smin": 12.0, "smax": 30.0, "dmin": 36.0, "dmax": 120.0, "fall": 70.0,  "dur": 0.55, "alpha": 0.9,
+		"cols": [Color(0.35, 0.60, 0.85), Color(0.50, 0.72, 0.92), Color(0.70, 0.85, 0.96), Color(0.25, 0.48, 0.75), Color(0.88, 0.95, 0.99)]},
+	"Grass":  {"shape": "petal",   "count": 18, "smin": 16.0, "smax": 38.0, "dmin": 36.0, "dmax": 115.0, "fall": 52.0,  "dur": 0.65, "alpha": 1.0,
+		"cols": [Color(0.35, 0.62, 0.28), Color(0.50, 0.72, 0.35), Color(0.65, 0.80, 0.42), Color(0.92, 0.70, 0.75), Color(0.98, 0.93, 0.78)]},
+	"Normal": {"shape": "scrap",   "count": 16, "smin": 16.0, "smax": 40.0, "dmin": 38.0, "dmax": 120.0, "fall": 50.0,  "dur": 0.55, "alpha": 1.0,
+		"cols": [Color(0.96, 0.90, 0.76), Color(0.88, 0.80, 0.62), Color(0.80, 0.70, 0.52), Color(0.72, 0.62, 0.46), Color(0.99, 0.95, 0.84)]},
+	"Stone":  {"shape": "shard",   "count": 16, "smin": 16.0, "smax": 42.0, "dmin": 34.0, "dmax": 105.0, "fall": 88.0,  "dur": 0.50, "alpha": 1.0,
+		"cols": [Color(0.45, 0.40, 0.36), Color(0.55, 0.49, 0.43), Color(0.65, 0.59, 0.52), Color(0.36, 0.31, 0.27), Color(0.75, 0.69, 0.61)]},
+	"Sky":    {"shape": "feather", "count": 14, "smin": 20.0, "smax": 44.0, "dmin": 44.0, "dmax": 140.0, "fall": 18.0,  "dur": 0.80, "alpha": 0.95,
+		"cols": [Color(0.92, 0.95, 0.99), Color(0.78, 0.86, 0.95), Color(0.65, 0.76, 0.90), Color(0.99, 0.97, 0.92), Color(0.55, 0.68, 0.85)]},
+	"Night":  {"shape": "shard",   "count": 16, "smin": 16.0, "smax": 40.0, "dmin": 38.0, "dmax": 120.0, "fall": 40.0,  "dur": 0.55, "alpha": 1.0,
+		"cols": [Color(0.16, 0.15, 0.30), Color(0.24, 0.22, 0.42), Color(0.33, 0.30, 0.52), Color(0.10, 0.09, 0.20), Color(0.55, 0.50, 0.70)]},
+	"Venom":  {"shape": "drop",    "count": 18, "smin": 12.0, "smax": 30.0, "dmin": 34.0, "dmax": 110.0, "fall": 62.0,  "dur": 0.55, "alpha": 0.92,
+		"cols": [Color(0.55, 0.25, 0.65), Color(0.68, 0.38, 0.75), Color(0.45, 0.65, 0.25), Color(0.38, 0.18, 0.50), Color(0.80, 0.60, 0.85)]},
+	"Iron":   {"shape": "spark",   "count": 20, "smin": 14.0, "smax": 30.0, "dmin": 50.0, "dmax": 150.0, "fall": 58.0,  "dur": 0.42, "alpha": 1.0,
+		"cols": [Color(0.85, 0.87, 0.90), Color(0.70, 0.73, 0.78), Color(0.98, 0.85, 0.40), Color(0.60, 0.63, 0.68), Color(0.99, 0.97, 0.90)]},
+	"Spirit": {"shape": "wisp",    "count": 14, "smin": 18.0, "smax": 40.0, "dmin": 30.0, "dmax": 100.0, "fall": -26.0, "dur": 0.85, "alpha": 0.75,
+		"cols": [Color(0.88, 0.84, 0.96), Color(0.78, 0.72, 0.92), Color(0.95, 0.93, 0.99), Color(0.68, 0.62, 0.85), Color(0.99, 0.95, 0.84)]},
+}
+
+# Piece outlines per shape kind, sized by sz (the piece's long axis).
+func _burst_points(shape: String, sz: float, seed: int) -> PackedVector2Array:
+	match shape:
+		"drop": # teardrop: point up, round belly below
+			return PackedVector2Array([Vector2(0, -sz * 0.55), Vector2(sz * 0.30, sz * 0.08), Vector2(sz * 0.24, sz * 0.36), Vector2(0, sz * 0.46), Vector2(-sz * 0.24, sz * 0.36), Vector2(-sz * 0.30, sz * 0.08)])
+		"petal": # pointed oval leaf/petal
+			return PackedVector2Array([Vector2(0, -sz * 0.5), Vector2(sz * 0.30, 0), Vector2(0, sz * 0.5), Vector2(-sz * 0.30, 0)])
+		"feather": # long petal with a notched foot
+			return PackedVector2Array([Vector2(0, -sz * 0.6), Vector2(sz * 0.17, -sz * 0.08), Vector2(sz * 0.10, sz * 0.5), Vector2(0, sz * 0.30), Vector2(-sz * 0.10, sz * 0.5), Vector2(-sz * 0.17, -sz * 0.08)])
+		"scrap": # torn quad of plain paper
+			return PackedVector2Array([Vector2(-sz * 0.42, -sz * 0.30), Vector2(sz * 0.40, -sz * 0.38), Vector2(sz * 0.44, sz * 0.32), Vector2(-sz * 0.36, sz * 0.40)])
+		"spark": # thin bright sliver
+			return PackedVector2Array([Vector2(0, -sz * 0.6), Vector2(sz * 0.10, sz * 0.4), Vector2(-sz * 0.10, sz * 0.4)])
+		"wisp": # soft blob of pale paper
+			return PK.blob_points(Vector2.ZERO, sz * 0.34, sz * 0.27, seed, 2.0, 2.0)
+		_: # "shard": the proof's flat triangle
+			return PackedVector2Array([Vector2(0, -sz * 0.5), Vector2(sz * 0.42, sz * 0.3), Vector2(-sz * 0.38, sz * 0.42)])
+
+func spawn_paper_burst(at: Vector2, move_type: String) -> void:
+	# Layered paper pieces burst over the defender in the move type's
+	# family, tossed outward with a paper flutter (rotation + arc),
+	# fading as they fall (or drift up, for Spirit wisps).
+	var prm: Dictionary = BURSTS.get(move_type, BURSTS["Normal"])
+	var cols: Array = prm["cols"]
+	var srng := RandomNumberGenerator.new()
+	srng.randomize()
+	var count := int(prm["count"])
+	for i in count:
+		var sz := srng.randf_range(float(prm["smin"]), float(prm["smax"]))
+		var p := Polygon2D.new()
+		p.polygon = _burst_points(String(prm["shape"]), sz, 31000 + i)
+		p.color = cols[i % cols.size()]
+		p.modulate.a = float(prm["alpha"])
+		p.position = at + Vector2(srng.randf_range(-30, 30), srng.randf_range(-30, 10))
+		p.rotation = srng.randf_range(0, TAU)
+		p.z_index = 5
+		add_child(p)
+		var dir := Vector2(srng.randf_range(-1, 1), srng.randf_range(-1.2, -0.2)).normalized()
+		var dist := srng.randf_range(float(prm["dmin"]), float(prm["dmax"]))
+		var dur := float(prm["dur"])
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(p, "position", p.position + dir * dist + Vector2(0, float(prm["fall"])), dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw.tween_property(p, "rotation", p.rotation + srng.randf_range(-3.0, 3.0), dur)
+		tw.tween_property(p, "modulate:a", 0.0, dur * 0.78).set_delay(dur * 0.22)
+		tw.chain().tween_callback(p.queue_free)
+
+func spawn_ember_shards(at: Vector2) -> void:
+	# Proof-era name kept as a thin wrapper: Fire IS the burst system
+	# with the Fire row of BURSTS (identical look to the proof).
+	spawn_paper_burst(at, "Fire")
+
+func qa_show_ember_fx() -> void:
+	# QA hook: show the ember shard burst on demand for screenshots.
+	if foe_sprite: spawn_ember_shards(foe_sprite.position + Vector2(0, -110))
+
+class BackdropDrawer:
+	extends Node2D
+	var pk # PaperKit (passed in: inner classes can't see outer consts)
+	var pal: Dictionary = {} # BACKDROP_CONTEXTS entry (palette + prop)
+	func _draw() -> void:
+		var silh: Array = pal["silh"]
+		var strip_cols: Array = pal["strips"]
+		# sky sheet
+		draw_rect(Rect2(0, 0, 1280, 720), pal["sky"])
+		# distant torn silhouettes on the horizon
+		draw_colored_polygon(pk.torn_points(Rect2(-30, 300, 480, 190), 21001, 7.0, 70.0), silh[0])
+		draw_colored_polygon(pk.torn_points(Rect2(880, 280, 430, 210), 21002, 7.0, 70.0), silh[1])
+		draw_colored_polygon(pk.torn_points(Rect2(430, 350, 300, 140), 21003, 6.0, 60.0), silh[2])
+		# torn ground strips, top strip first; each lower strip
+		# overlaps the one above and casts a soft shadow on it
+		var strip_y := [430.0, 505.0, 580.0, 655.0]
+		var si := 0
+		for y in strip_y:
+			if si > 0:
+				draw_colored_polygon(pk.torn_points(Rect2(-10, y - 4, 1300, 16), 21100 + si, 3.0, 60.0), Color(0.20, 0.11, 0.05, 0.10))
+			draw_colored_polygon(pk.torn_points(Rect2(-10, y - 7, 1300, 10), 21200 + si, 2.5, 60.0), pk.CREAM)
+			draw_colored_polygon(pk.torn_points(Rect2(-10, y, 1300, 730 - y), 21300 + si, 4.5, 64.0), strip_cols[si])
+			si += 1
+		# paper set dressing: tufts and stones in the context's tones
+		var drng := RandomNumberGenerator.new()
+		drng.seed = 21500
+		for i in 16:
+			var gx := drng.randf_range(20.0, 1240.0)
+			var gy := drng.randf_range(520.0, 700.0)
+			for k in 3:
+				var lean := drng.randf_range(-4.0, 4.0)
+				var bh := drng.randf_range(14.0, 26.0)
+				draw_line(Vector2(gx + k * 6 - 6, gy), Vector2(gx + k * 6 - 6 + lean, gy - bh), pal["tuft"], 3.5)
+		for st in [Vector2(120, 640), Vector2(700, 690), Vector2(1150, 620), Vector2(480, 700)]:
+			draw_colored_polygon(pk.blob_points(st, 26, 13, int(st.x), 2.5, 3.0), pal["stone"])
+			draw_colored_polygon(pk.blob_points(st + Vector2(-4, -3), 20, 9, int(st.x) + 1, 2.0, 3.0), pal["stone_hi"])
+		_draw_prop()
+		# platform mounds: torn ground pieces the monsters stand on,
+		# each with a soft contact shadow under the sprite's feet
+		_draw_platform(Vector2(900, 398), 21301)
+		_draw_platform(Vector2(330, 552), 21302)
+		pk.draw_soft_ellipse(self, Vector2(900, 408), 120, 17, 0.30)
+		pk.draw_soft_ellipse(self, Vector2(330, 562), 120, 17, 0.30)
+
+	# Context dressing, one branch per prop kind: desert cacti, water
+	# bank pieces + ripple rings, cave rock slabs + lamp glow, night
+	# moon + stars, storm rain streaks.
+	func _draw_prop() -> void:
+		var pc: Color = pal["prop_col"]
+		match String(pal["prop"]):
+			"cactus":
+				_draw_cactus(Vector2(70, 520), pc)
+				_draw_cactus(Vector2(1215, 480), pc)
+			"bank":
+				for b in [Vector2(140, 512), Vector2(1145, 472), Vector2(620, 700)]:
+					draw_colored_polygon(pk.blob_points(b + Vector2(4, 6), 120, 26, int(b.x) + 7, 3.0, 2.6), Color(0.20, 0.11, 0.05, 0.10))
+					draw_colored_polygon(pk.blob_points(b, 118, 25, int(b.x) + 8, 3.0, 2.6), pal["platform"])
+				var rrng := RandomNumberGenerator.new()
+				rrng.seed = 21600
+				for i in 7:
+					var rp := Vector2(rrng.randf_range(80.0, 1200.0), rrng.randf_range(545.0, 690.0))
+					draw_arc(rp, rrng.randf_range(10.0, 22.0), 0.0, TAU, 20, pc, 2.0)
+			"slab":
+				for s in [Rect2(60, 300, 90, 150), Rect2(1130, 290, 100, 160), Rect2(520, 330, 70, 110), Rect2(760, 345, 56, 90)]:
+					draw_colored_polygon(pk.torn_points(s, int(s.position.x), 5.0, 42.0), pc)
+					draw_colored_polygon(pk.torn_points(Rect2(s.position + Vector2(6, 8), s.size - Vector2(12, 14)), int(s.position.x) + 3, 4.0, 38.0), pal["silh"][2])
+				# lamp-warm glow pools on the cave floor
+				for g in [Vector2(300, 640), Vector2(980, 660)]:
+					for i in range(3, 0, -1):
+						draw_colored_polygon(pk.ellipse_points(g, 90.0 * (1.0 + 0.2 * i), 16.0 * (1.0 + 0.2 * i)), Color(1.0, 0.72, 0.35, 0.05))
+			"moon":
+				for i in range(3, 0, -1):
+					draw_colored_polygon(pk.ellipse_points(Vector2(1090, 108), 52.0 + 10.0 * i, 52.0 + 10.0 * i), Color(0.96, 0.90, 0.76, 0.05))
+				draw_colored_polygon(pk.blob_points(Vector2(1090, 108), 46, 46, 21700, 1.8, 2.0), pc)
+				draw_colored_polygon(pk.blob_points(Vector2(1074, 96), 10, 8, 21701, 1.2, 2.0), Color(0.85, 0.80, 0.66))
+				draw_colored_polygon(pk.blob_points(Vector2(1104, 122), 7, 6, 21702, 1.2, 2.0), Color(0.85, 0.80, 0.66))
+				var srng := RandomNumberGenerator.new()
+				srng.seed = 21710
+				for i in 42:
+					var sp := Vector2(srng.randf_range(20.0, 1260.0), srng.randf_range(20.0, 300.0))
+					draw_rect(Rect2(sp, Vector2(3, 3)), Color(0.96, 0.92, 0.80, srng.randf_range(0.35, 0.85)))
+			"rain":
+				var rrng := RandomNumberGenerator.new()
+				rrng.seed = 21800
+				for i in 52:
+					var rp := Vector2(rrng.randf_range(-20.0, 1280.0), rrng.randf_range(0.0, 700.0))
+					draw_line(rp, rp + Vector2(-7, 26), pc, 2.0)
+
+	func _draw_platform(c: Vector2, seed: int) -> void:
+		draw_colored_polygon(pk.blob_points(c + Vector2(5, 8), 205, 44, seed + 50, 3.0, 2.6), Color(0.20, 0.11, 0.05, 0.12))
+		draw_colored_polygon(pk.blob_points(c + Vector2(0, 3), 208, 45, seed + 51, 3.0, 2.6), pk.CREAM)
+		draw_colored_polygon(pk.blob_points(c, 200, 42, seed, 3.5, 2.6), pal["platform"])
+
+	func _draw_cactus(at: Vector2, cg: Color) -> void:
+		draw_line(at + Vector2(3, 4), at + Vector2(3, -64), Color(0, 0, 0, 0.12), 15)
+		draw_line(at, at + Vector2(0, -66), cg, 14)
+		draw_line(at + Vector2(0, -34), at + Vector2(-15, -34), cg, 10)
+		draw_line(at + Vector2(-15, -34), at + Vector2(-15, -50), cg, 10)
+		draw_line(at + Vector2(0, -44), at + Vector2(15, -44), cg, 10)
+		draw_line(at + Vector2(15, -44), at + Vector2(15, -62), cg, 10)
