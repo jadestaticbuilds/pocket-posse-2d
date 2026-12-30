@@ -327,7 +327,9 @@ func make_baked_sprite(critter_name: String, display_h: float) -> AnimatedSprite
 		var parsed: Variant = JSON.parse_string(f.get_as_text())
 		if parsed is Dictionary: manifest = parsed
 	var info: Dictionary = manifest.get("critters", {}).get(critter_name, {})
-	var cell: float = float(manifest.get("cell", 256))
+	# Per-critter "cell" wins (slim pass, Dec 30, 2026: most species
+	# ship 192px cells; heroes keep the global 256).
+	var cell: float = float(info.get("cell", manifest.get("cell", 256)))
 	var foot_y: float = float(info.get("foot_y", cell))
 	var pix_h: float = float(info.get("pixel_height", cell))
 	var tex: Texture2D = load("res://assets/%s" % info.get("sheet", critter_name + "_sheet.png"))
@@ -378,5 +380,6 @@ func static_frame_texture(critter_name: String) -> Texture2D:
 	var tex: Texture2D = load("res://assets/%s" % info.get("sheet", critter_name + "_sheet.png"))
 	var at := AtlasTexture.new()
 	at.atlas = tex
-	at.region = Rect2(0, 0, 256, 256)
+	var cell: float = float(info.get("cell", manifest.get("cell", 256)))
+	at.region = Rect2(0, 0, cell, cell)
 	return at
