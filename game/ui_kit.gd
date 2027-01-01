@@ -62,3 +62,14 @@ static func clamp_panel(c: Control, margin: float = 16.0) -> void:
 	pos.y = clampf(pos.y, margin, maxf(margin, vp.y - margin - r.size.y))
 	if pos != r.position:
 		c.set_global_position(pos)
+
+## Clamp a rect of `size` at `pos` fully inside `bounds`, moving it
+## the minimum amount. The maxf guard keeps a rect larger than the
+## bounds pinned at the bounds' origin instead of inverting the
+## clamp range. Pure math, shared by clamp_panel above and by
+## world.gd's floating name plates (Jan 1, 2027 label fix), which
+## live in world space and must fit inside the camera's view rect.
+static func clamp_pos_into(pos: Vector2, size: Vector2, bounds: Rect2) -> Vector2:
+	return Vector2(
+		clampf(pos.x, bounds.position.x, maxf(bounds.position.x, bounds.end.x - size.x)),
+		clampf(pos.y, bounds.position.y, maxf(bounds.position.y, bounds.end.y - size.y)))

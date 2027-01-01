@@ -17,6 +17,7 @@ var walk_phase := 0.0
 var camera: Camera2D
 var drawer: Node2D
 var npcs: Array = [] # {node, name, tile:Vector2i, kind}
+var float_labels: Array[Label] = [] # placed name plates, base-pos order (label fix, Jan 1, 2027)
 var solids: Array[Rect2] = [] # pixel rects
 var grass_tiles: Array[Vector2i] = []
 var grass_patches: Array = [] # patch rects, for the paper ground drawer
@@ -291,6 +292,79 @@ func _resolve_label_overlaps() -> void:
 		# Every label, the fallback included, is clamped into the area.
 		chosen.x = clampf(chosen.x, 0.0, maxf(0.0, cur_cols * TILE - l.size.x))
 		chosen.y = clampf(chosen.y, 0.0, maxf(0.0, cur_rows * TILE - l.size.y))
+		l.position = chosen
+		# The placement is the plate's BASE. _fit_labels_to_view()
+		# recomputes the drawn position from it every frame (label
+		# fix, Jan 1, 2027) — placement itself never changes.
+		l.set_meta("label_base", chosen)
+		placed.append(Rect2(chosen, l.size).grow(3.0))
+	float_labels = labels
+
+# --- Floating label view fit (Jan 1, 2027) ---
+# George's label rules (Dec 26, 2026): plates are BIG, ALWAYS
+# VISIBLE, NEVER OVERLAPPING. Placement (above) resolves overlaps
+# in world space, but nothing kept a plate inside the CAMERA VIEW:
+# a plate whose anchor sits off-screen can still poke into the
+# view and render cut at its edge ("of. Elena Sage" in George's
+# phone screenshot, Jan 1, 2027). So every frame, each plate's
+# position is recomputed FROM ITS BASE: a plate fully inside the
+# view at base is claimed first and never moves (mid-map rendering
+# is identical to placement); a plate crossing an edge slides
+# inward the minimum amount; if the slide lands it on an already
+# placed plate it staggers to the nearest spot that is fully
+# on-screen and free. Plates wholly outside the view stay at base —
+# pinning them to an edge would name people and buildings that are
+# not on-screen at all. The view rect is the runtime ground truth
+# (camera centre ± viewport/zoom), the same principle as
+# UIKit.clamp_panel under stretch aspect Expand.
+const LABEL_VIEW_MARGIN := 8.0 # screen px; converted to world units per frame
+
+func _fit_labels_to_view() -> void:
+	if camera == null or float_labels.is_empty():
+		return
+	var vp := get_viewport_rect().size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		return
+	var zoom := camera.zoom
+	var view := Rect2(camera.get_screen_center_position() - vp / zoom * 0.5, vp / zoom)
+	var fit := view.grow(-LABEL_VIEW_MARGIN / zoom.x)
+	var placed: Array[Rect2] = []
+	# Pass 1: plates already fully inside the view keep their base
+	# spot exactly; off-view plates rest at base, uncounted.
+	for l in float_labels:
+		var base: Vector2 = l.get_meta("label_base")
+		var base_r := Rect2(base, l.size)
+		if not view.intersects(base_r):
+			l.position = base
+		elif fit.encloses(base_r):
+			l.position = base
+			placed.append(base_r.grow(3.0))
+	# Pass 2: edge-crossers slide in, then stagger off any plate
+	# already placed — every candidate must stay fully on-screen.
+	var steps: Array[Vector2] = [Vector2.ZERO]
+	for dy in [56.0, -56.0, 112.0, -112.0, 168.0, -168.0, 224.0, -224.0, 280.0, -280.0]:
+		steps.append(Vector2(0, dy))
+		steps.append(Vector2(-170, dy))
+		steps.append(Vector2(170, dy))
+	for l in float_labels:
+		var base: Vector2 = l.get_meta("label_base")
+		var base_r := Rect2(base, l.size)
+		if not view.intersects(base_r) or fit.encloses(base_r):
+			continue
+		var clamped := UIKit.clamp_pos_into(base, l.size, fit)
+		var chosen := clamped
+		for off in steps:
+			var r := Rect2(clamped + off, l.size)
+			if not fit.encloses(r):
+				continue
+			var hit := false
+			for p in placed:
+				if r.grow(3.0).intersects(p):
+					hit = true
+					break
+			if not hit:
+				chosen = clamped + off
+				break
 		l.position = chosen
 		placed.append(Rect2(chosen, l.size).grow(3.0))
 
@@ -1274,6 +1348,7 @@ func _tint_for_time() -> Color:
 func _process(delta: float) -> void:
 	# Paper conversion (Dec 30, 2026)
 	anim_t += delta
+	_fit_labels_to_view()
 	if player != null:
 		var target := 1.0 if player_moving else 0.0
 		var rate := 5.0 if target > player_lift else 3.2

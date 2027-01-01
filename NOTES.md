@@ -786,3 +786,68 @@ or save changes.
   parse errors until .godot/global_script_class_cache.cfg lists
   it); the export pipeline handles it, raw `godot res://...`
   runs need `--import` once first.
+
+## LABEL FIX — name plates always fully on-screen (Jan 1, 2027, George approved)
+
+George approved this right after the UI FIX shipped: the floating
+world name plates (his Dec 26, 2026 rule — bigger, always visible,
+never overlapping) were clamped only to the AREA at placement
+time, never to the camera view. A plate whose anchor stands
+off-screen can still poke into the view and render cut at its
+edge — "of. Elena Sage" in George's own phone screenshot, and the
+live checker saw plates clipped on every side of Home Valley.
+Fixed, rendering only — no gameplay, text, balance or save
+changes; plate sizes, text and colours untouched.
+
+- **Root cause**: plates are world-space Labels placed once by
+  `_resolve_label_overlaps()`; the camera view is only ~1113
+  world px wide (1280 / zoom 1.15, narrower still in GameCast's
+  glass) while plates run 280–470 px wide, so any plate whose
+  rect crosses the view edge is cut mid-text. Area-clamping at
+  placement cannot prevent it — the view moves, the plates didn't.
+- **Decision — recompute from base every frame, never rewrite
+  placement**: `_resolve_label_overlaps()` now stores each
+  plate's resolved position as meta `label_base` and collects the
+  plates into `float_labels`. `_process` calls
+  `_fit_labels_to_view()`, which derives every plate's drawn
+  position from its base against the CURRENT view rect
+  (camera.get_screen_center_position() ± viewport/zoom — the
+  runtime ground truth under stretch aspect Expand, the same
+  principle as `UIKit.clamp_panel`). Three cases, in order:
+  (1) a plate fully inside the margin-shrunk view at base is
+  claimed first and NEVER moves — mid-map rendering is
+  byte-identical to placement; (2) a plate crossing an edge
+  slides inward the minimum amount via the new pure helper
+  `UIKit.clamp_pos_into(pos, size, bounds)`, and if the slide
+  lands it on a claimed plate it staggers (down/up/side steps,
+  same family as the placement resolver) to the nearest spot
+  fully on-screen and overlap-free; (3) a plate wholly outside
+  the view stays at base — pinning it to an edge would name
+  people and buildings that are not on-screen at all. Margin is
+  8 screen px so plates never kiss the glass. When the camera
+  moves on, slid plates return to their bases on their own.
+- **Lesson**: world-anchored UI inherits the camera's problems.
+  Any element with an "always readable" requirement needs a
+  per-frame view test, not a placement-time clamp; and the safe
+  shape is base-position + derived offset, so the authored layout
+  stays the single source of truth.
+- **Verification (scripted evidence only)**: new harness
+  game/qa_labelfix.tscn parks the camera at four fixed Home
+  Valley spots and recomputes the invariants independently
+  (cut / overlaps / moved-unneeded per plate). BEFORE: west
+  cut=4, east cut=5 (Rest House plate among them), George's
+  exact screenshot spot cut=3, Route 1 cut=1 — all FAIL. AFTER:
+  all four PASS (cut=0, overlaps=0, moved_unneeded=0 across all
+  18 plates per shot); the George-spot after shot shows "Prof.
+  Elena Sage" and "Sage's Field Station" fully on-screen in a
+  clean stack while every already-visible plate sits exactly
+  where it always did. One honest trade-off: where a crossing
+  plate's natural column is occupied, the stagger can park it a
+  plate-height or two from its anchor (e.g. the ROUTE 1 sign
+  rides above the Depot Agent plate at one camera band) — fully
+  readable and overlap-free beats adjacent and cut. Gates:
+  qa_coldstart ALL_PASS legs_failed=0, qa_systems ALL_PASS
+  failures=0, qa_uifix rest/menu re-run confirms the Jan 1 panel
+  clamp + dark-bar selection are unregressed. Screenshots:
+  paperproof/qa/labelfix_* (full-size + 420px phone crops +
+  a before|after comparison).
