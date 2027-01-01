@@ -697,8 +697,92 @@ balance are untouched; this is a rendering conversion.
   The size growth is the 22-column sheets; flagged to George as
   his call — nothing was cut. Rollback build: the map-era build,
   pck md5 ef4722b59cc039f972f6650162e38844 (65,460,756 bytes).
+- **Slim pass (Dec 30, 2026, after George's go)**: the publish
+  build is NOT the 227 MB one. The 144 non-hero species were
+  re-assembled at 192px cells (heroes keep 256; spot check at
+  battle size showed no visible softness); game_state.gd reads a
+  per-critter "cell" from the manifest (both sprite builders).
+  Publish PCK: 162,442,128 bytes, md5
+  3600d6292d49d7b8d007ea8ff8ba261f, 13 staged parts, stitches
+  verified, staged cold boot clean; spot gates qa_coldstart +
+  qa_systems ALL_PASS on the slimmed build. Full record:
+  paperproof CONVERT_NOTES.md, "Slim pass" section. Source sync
+  note: game_state.gd + game/qa_slimshot.* postdate repo head
+  4191cfb and ride the next connector push.
 - **Honest gaps**: Fold & Flip (crease/fold animation) is absent —
   it needs per-species rigged geometry, not sprite sheets. Plate
   motion is deliberately subtle at phone size. Phone/GameCast
   performance is UNVERIFIED until George plays; all evidence here
   is desktop Xvfb/headless.
+
+## UI FIX — popups on-screen + readable selection (Jan 1, 2027, George approved)
+
+George's phone screenshot (paper build in GameCast, Rest House,
+Home Valley) showed two defects: the "REST A WHILE?" panel ran off
+the right edge of the screen with option text cut mid-word, and
+the selected option was indistinguishable from the unselected
+rows. Both fixed, rendering/UI only — no gameplay, text, balance
+or save changes.
+
+- **Root cause (off-screen)**: panels are anchor/offset Controls,
+  but a Control's rendered size is max(anchor rect, combined
+  minimum size). The rest menu reuses the 230px-wide pause-menu
+  panel, and its clock Label had no autowrap, so the label's
+  minimum width (~500px of unwrapped text) silently grew the
+  panel past the right edge of the viewport. Lesson: **any long
+  Label inside a fixed-width panel must wrap (or carry an explicit
+  min width), or it will resize the panel** — anchor layout alone
+  does not protect against minimum-size growth.
+- **Decision — one shared helper, not per-panel hacks**: new
+  `game/ui_kit.gd` (`class_name UIKit`) holds both fixes.
+  `UIKit.clamp_panel(c, margin=16)` waits two frames for layout
+  to settle, then clamps the panel's global rect inside
+  `get_viewport_rect()` — the runtime ground truth, because this
+  project uses stretch aspect **Expand**, under which the visible
+  size is not the 1280×720 base (Godot 4 docs, "Multiple
+  resolutions": with Expand the viewport grows in one direction
+  with the window; anchors + containers are the base layout, the
+  clamp is the safety net). `UIKit.style_button(b)` is the one
+  selection treatment (below). Clamp is called at every panel
+  open: world pause/rest/party/starter/dialogue, Services
+  show_menu/show_dialogue (incl. a re-clamp when dialogue choices
+  appear and grow the panel), title save-erase confirm.
+- **Decision — selection = name-plate contrast**:
+  `style_button` overrides only the Button "focus" stylebox with
+  a dark-brown fill Color(0.16,0.10,0.05) and `font_focus_color`
+  cream Color(0.98,0.93,0.80) — the exact plate colours of the
+  world name labels, which George's screenshot showed reading
+  well. Unselected rows keep the stock look. Applied at every
+  Button creation site (world, services, title, battle). Focus
+  is what ui_accept activates, so the dark bar IS the button a
+  confirm press will choose.
+- **Visual/behaviour agreement on the save-erase confirm**: the
+  panel already landed focus on Cancel, but via a DEFERRED grab —
+  for a frame the panel was visible while New Game still held
+  focus, and with no visible selection treatment the focused
+  button was unknowable. The grab is now immediate on show (and
+  immediate back to New Game on cancel). What looks selected is
+  selected, from the first frame.
+- **Left as found (flagged, not changed)**: in Services dialogue
+  choices, EVERY choice button defers a grab_focus, so focus (and
+  now the dark bar) lands on the LAST choice. Visual and
+  behaviour agree, so it is not a mismatch — but first-choice
+  would be the more conventional default; changing it is a
+  behaviour call for George, not a UI repair.
+- **Verification (scripted evidence only)**: new harness
+  game/qa_uifix.tscn boots the real scenes and opens the real
+  panels. BEFORE shot reproduced George's screenshot exactly
+  (panel off the right edge, "Rest until m...", all rows grey).
+  AFTER shots (qa/uifix_*_after.png + 420px phone crops in the
+  paperproof folder): rest panel fully on-screen with the clock
+  text wrapped and readable and "Rest until morning" dark-barred;
+  pause menu on-screen with PARTY dark-barred; a Services choice
+  dialogue opened at the map's west edge, panel fully on-screen;
+  title confirm with "Keep my save (Cancel)" dark-barred.
+  Gates: qa_coldstart ALL_PASS legs_failed=0, qa_systems
+  ALL_PASS failures=0.
+- **Build note**: adding a class_name script requires an import
+  pass before direct scene runs resolve it (`UIKit not declared`
+  parse errors until .godot/global_script_class_cache.cfg lists
+  it); the export pipeline handles it, raw `godot res://...`
+  runs need `--import` once first.
