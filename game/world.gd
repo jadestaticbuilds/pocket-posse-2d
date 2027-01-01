@@ -404,6 +404,7 @@ func _build_ui() -> void:
 	ui_layer.add_child(map_panel)
 	map_close_btn = Button.new()
 	map_close_btn.text = "Close"
+	UIKit.style_button(map_close_btn)
 	map_close_btn.add_theme_font_size_override("font_size", 20)
 	map_close_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	map_close_btn.offset_left = -150; map_close_btn.offset_right = -24
@@ -435,6 +436,7 @@ func show_dialogue(who:String, lines:Array, callback:String="") -> void:
 	dialogue_callback = callback
 	dialogue_name.text = who
 	dialogue_panel.visible = true
+	UIKit.clamp_panel(dialogue_panel)
 	_next_dialogue_line()
 
 func _next_dialogue_line() -> void:
@@ -651,9 +653,11 @@ func open_starter_pick() -> void:
 		nl.add_theme_color_override("font_color", Color(0.2,0.12,0.05))
 		nl.add_theme_font_size_override("font_size",18); card.add_child(nl)
 		var btn := Button.new(); btn.text = "Walk with %s" % GameData.SPECIES[sp]["name"]
+		UIKit.style_button(btn)
 		btn.pressed.connect(_pick_starter.bind(sp))
 		card.add_child(btn)
 		if first_btn == null: first_btn = btn
+	UIKit.clamp_panel(starter_panel)
 	if first_btn: first_btn.call_deferred("grab_focus") # keyboard-only play
 
 func _pick_starter(sp:String) -> void:
@@ -677,8 +681,9 @@ func open_menu() -> void:
 	info.add_theme_color_override("font_color", Color(0.2,0.12,0.05)); vb.add_child(info)
 	var first_btn: Button = null
 	for pair in [["PARTY","open_party"],["MAP","open_map"],["SAVE","do_save"],["TITLE","go_title"],["CLOSE","close_menu"]]:
-		var b := Button.new(); b.text = pair[0]; b.pressed.connect(Callable(self, pair[1])); vb.add_child(b)
+		var b := Button.new(); b.text = pair[0]; UIKit.style_button(b); b.pressed.connect(Callable(self, pair[1])); vb.add_child(b)
 		if first_btn == null: first_btn = b
+	UIKit.clamp_panel(menu_panel)
 	if first_btn: first_btn.call_deferred("grab_focus") # keyboard-only play
 func close_menu() -> void:
 	menu_panel.visible=false; party_panel.visible=false
@@ -742,8 +747,9 @@ func open_party() -> void:
 		var bar := ProgressBar.new(); bar.min_value=0; bar.max_value=maxhp; bar.value=int(m["hp"]); bar.show_percentage=false
 		bar.custom_minimum_size = Vector2(140,18); row.add_child(bar)
 		if i != 0 and int(m["hp"]) > 0:
-			var b := Button.new(); b.text="Make lead"; b.pressed.connect(_set_lead.bind(i)); row.add_child(b)
-	var close := Button.new(); close.text="Close"; close.pressed.connect(close_menu); vb.add_child(close)
+			var b := Button.new(); b.text="Make lead"; UIKit.style_button(b); b.pressed.connect(_set_lead.bind(i)); row.add_child(b)
+	var close := Button.new(); close.text="Close"; UIKit.style_button(close); close.pressed.connect(close_menu); vb.add_child(close)
+	UIKit.clamp_panel(party_panel)
 	close.call_deferred("grab_focus") # keyboard-only play
 func _set_lead(i:int) -> void:
 	var m = GS.party[i]; GS.party.remove_at(i); GS.party.insert(0, m)
@@ -1180,11 +1186,17 @@ func open_rest_menu() -> void:
 	t.add_theme_color_override("font_color", Color(0.2, 0.12, 0.05)); vb.add_child(t)
 	var info := Label.new()
 	info.text = "The clock reads %02d:%02d. Resting is free, like everything here." % [GS.time_min / 60, GS.time_min % 60]
+	# Wrap inside the menu panel's fixed width: unwrapped, this
+	# line's minimum size silently grew the panel past the right
+	# edge of the screen (George's screenshot, Jan 1, 2027).
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.custom_minimum_size = Vector2(198, 0)
 	info.add_theme_color_override("font_color", Color(0.2, 0.12, 0.05)); vb.add_child(info)
 	var first_btn: Button = null
 	for pair in [["Rest until morning", "rest_until_morning"], ["Rest until evening", "rest_until_evening"], ["Head back out", "close_menu"]]:
-		var b := Button.new(); b.text = pair[0]; b.pressed.connect(Callable(self, pair[1])); vb.add_child(b)
+		var b := Button.new(); b.text = pair[0]; UIKit.style_button(b); b.pressed.connect(Callable(self, pair[1])); vb.add_child(b)
 		if first_btn == null: first_btn = b
+	UIKit.clamp_panel(menu_panel)
 	if first_btn: first_btn.call_deferred("grab_focus")
 
 func rest_until_morning() -> void:
