@@ -73,12 +73,12 @@ func _build() -> void:
 	sub.add_theme_color_override("font_color", Color(0.95,0.9,0.8))
 	vb.add_child(sub)
 	var spacer := Control.new(); spacer.custom_minimum_size = Vector2(1,240); vb.add_child(spacer)
-	var nb := Button.new(); nb.text = "New Game"; nb.add_theme_font_size_override("font_size",26)
+	var nb := Button.new(); nb.text = "New Game"; UIKit.style_button(nb); nb.add_theme_font_size_override("font_size",26)
 	nb.pressed.connect(_on_new_game_pressed); vb.add_child(nb)
 	new_game_btn = nb
 	nb.call_deferred("grab_focus") # keyboard-only play: arrows + Z/Enter
 	if GS.has_save:
-		var cb := Button.new(); cb.text = "Continue"; cb.add_theme_font_size_override("font_size",26)
+		var cb := Button.new(); cb.text = "Continue"; UIKit.style_button(cb); cb.add_theme_font_size_override("font_size",26)
 		cb.pressed.connect(start_continue); vb.add_child(cb)
 	status_label = Label.new(); status_label.text = ""
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -111,9 +111,11 @@ func _build_confirm(layer: CanvasLayer) -> void:
 	q.add_theme_color_override("font_color", Color(0.2,0.12,0.05))
 	vb.add_child(q)
 	var erase := Button.new(); erase.text = "Erase it and start new"
+	UIKit.style_button(erase)
 	erase.add_theme_font_size_override("font_size",22)
 	erase.pressed.connect(start_new_game); vb.add_child(erase)
 	var cancel := Button.new(); cancel.text = "Keep my save (Cancel)"
+	UIKit.style_button(cancel)
 	cancel.add_theme_font_size_override("font_size",22)
 	cancel.pressed.connect(_cancel_new_game); vb.add_child(cancel)
 	confirm_panel.visible = false
@@ -123,14 +125,21 @@ func _build_confirm(layer: CanvasLayer) -> void:
 func _on_new_game_pressed() -> void:
 	if GS.has_save and FileAccess.file_exists("user://save.json"):
 		confirm_panel.visible = true
-		# Focus starts on Cancel: the destructive choice is never the default.
-		(confirm_panel.get_meta("cancel_btn") as Button).call_deferred("grab_focus")
+		UIKit.clamp_panel(confirm_panel)
+		# Focus starts on Cancel: the destructive choice is never
+		# the default. Grab IMMEDIATELY, not deferred: with the
+		# deferred grab there was a window where the panel was on
+		# screen while New Game still held focus, so a confirm
+		# press could act on a button that was not the one the
+		# panel presented as selected (Jan 1, 2027 UI fix — what
+		# looks selected must BE selected).
+		(confirm_panel.get_meta("cancel_btn") as Button).grab_focus()
 	else:
 		start_new_game()
 
 func _cancel_new_game() -> void:
 	confirm_panel.visible = false
-	if new_game_btn: new_game_btn.call_deferred("grab_focus")
+	if new_game_btn: new_game_btn.grab_focus()
 
 func start_new_game() -> void:
 	GS.party.clear(); GS.orbs = 0; GS.starter_choice = ""; GS.ranch_count = 0
