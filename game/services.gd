@@ -68,10 +68,12 @@ static func show_menu(gs, title: String, subtitle: String, buttons: Array) -> vo
 	for b in buttons:
 		var btn := Button.new()
 		btn.text = b["text"]
+		UIKit.style_button(btn)
 		btn.add_theme_font_size_override("font_size", 19)
 		btn.pressed.connect(b["cb"])
 		vb.add_child(btn)
 		if first == null: first = btn
+	UIKit.clamp_panel(panel)
 	if first: first.call_deferred("grab_focus")
 
 static func show_dialogue(gs, who: String, lines: Array, choices: Array = [], on_done: Callable = Callable()) -> void:
@@ -97,6 +99,7 @@ static func show_dialogue(gs, who: String, lines: Array, choices: Array = [], on
 			for c in choices:
 				var btn := Button.new()
 				btn.text = c["text"]
+				UIKit.style_button(btn)
 				btn.add_theme_font_size_override("font_size", 19)
 				var cid: String = c["id"]
 				btn.pressed.connect(func():
@@ -104,14 +107,18 @@ static func show_dialogue(gs, who: String, lines: Array, choices: Array = [], on
 					show_dialogue(gs, res.get("who",""), res.get("lines",[]), [], on_done))
 				vb.add_child(btn)
 				btn.call_deferred("grab_focus")
+			# The panel just grew by the choice rows: re-clamp.
+			UIKit.clamp_panel(panel)
 		else:
 			close_ui(gs)
 			if on_done.is_valid(): on_done.call()
 	var next_btn := Button.new()
 	next_btn.text = "Continue"
+	UIKit.style_button(next_btn)
 	next_btn.add_theme_font_size_override("font_size", 19)
 	next_btn.pressed.connect(step)
 	vb.add_child(next_btn)
+	UIKit.clamp_panel(panel)
 	next_btn.call_deferred("grab_focus")
 	step.call()
 
