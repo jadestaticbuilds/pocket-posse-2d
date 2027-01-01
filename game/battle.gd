@@ -305,6 +305,7 @@ func clear_menu() -> void:
 	for c in menu_box.get_children(): c.queue_free()
 func add_btn(text:String, fn:Callable) -> void:
 	var b := Button.new(); b.text = text; b.custom_minimum_size = Vector2(210,44)
+	UIKit.style_button(b)
 	b.add_theme_font_size_override("font_size",20)
 	b.pressed.connect(fn); menu_box.add_child(b)
 	if _menu_fresh: # keyboard-only play: arrows + Z/Enter drive the menus
